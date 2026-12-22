@@ -60,13 +60,25 @@ struct RootView: View {
 
     var body: some View {
         NavigationStack(path: $path) {
-            HomeHubView(
-                model: model,
-                settings: settings,
-                library: library,
-                onNavigate: { path.append($0) },
-                onPlay: { play($0) }
-            )
+            Group {
+                if themeManager.currentTheme.id == "stbemu" {
+                    StbEmuHomeView(
+                        model: model,
+                        settings: settings,
+                        library: library,
+                        onNavigate: { path.append($0) },
+                        onPlay: { play($0) }
+                    )
+                } else {
+                    HomeHubView(
+                        model: model,
+                        settings: settings,
+                        library: library,
+                        onNavigate: { path.append($0) },
+                        onPlay: { play($0) }
+                    )
+                }
+            }
             .navigationDestination(for: Route.self) { route in
                 destination(for: route)
             }

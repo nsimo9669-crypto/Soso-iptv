@@ -182,5 +182,28 @@ enum ThemeRuntime {
 }
 
 extension Theme {
-    var palette: ThemePalette { id == "night" ? .night : .classic }
+    var palette: ThemePalette { id == "night" ? .night : (id == "stbemu" ? .stbemu : .classic) }
+
+    static let stbemu = Theme(
+        id: "stbemu",
+        name: "STBEmu",
+        iconName: "theme_stbemu",
+        accentColor: Color(hex: 0x67E8F9),
+        backgroundGradient: [Color(hex: 0x12306E), Color(hex: 0x0B1C46)],
+        fontFamily: "SF Pro Text",
+        presets: ThemePresets()
+    )
+}
+
+extension ThemePalette {
+    /// Bleu vitré du design STBEmu / MAG
+    static let stbemu = ThemePalette(
+        backgroundGradient: [Color(hex: 0x12306E), Color(hex: 0x0B1C46)],
+        midnight: Color(hex: 0x041744), abyss: Color(hex: 0x0B1C46), royalBlue: Color(hex: 0x12306E),
+        sapphire: Color(hex: 0x1E3A8A), azure: Color(hex: 0x2563EB),
+        glass: Color(hex: 0x12306E).opacity(0.88), glassElevated: Color(hex: 0x123060).opacity(0.95),
+        border: Color(hex: 0x82B9FF).opacity(0.45), borderBright: Color(hex: 0x67E8F9),
+        focusCyan: Color(hex: 0x67E8F9), focusPill: Color(hex: 0xF1F6FF), focusPillText: Color(hex: 0x061E54),
+        textPrimary: Color(hex: 0xFFFFFF), textSecondary: Color(hex: 0xCBDCF8), textMuted: Color(hex: 0x8FB0E0)
+    )
 }

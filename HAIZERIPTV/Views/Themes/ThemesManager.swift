@@ -212,7 +212,7 @@ final class ThemeManager: ObservableObject {
 extension Theme {
     /// Tous les thèmes disponibles dans l'application
     static var themes: [Theme] {
-        [.classic, .night]
+        [.classic, .night, .stbemu]
     }
     
     /// Titre affiché dans l'interface
