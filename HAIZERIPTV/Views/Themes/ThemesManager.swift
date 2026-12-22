@@ -27,16 +27,16 @@ final class ThemeManager: ObservableObject {
     init() {
         // Récupérer le thème sauvegardé ou par défaut
         let savedThemeID = UserDefaults.standard.string(forKey: Keys.currentTheme) ?? "classic"
-        currentTheme = Theme.themes.first(where: { $0.id == savedThemeID }) ?? .classic
-        
-        // Charger les prétens sauvegardés pour ce thème
-        let savedPresets: ThemePresets
-        if let storedData = UserDefaults.standard.data(forKey: "\(Keys.presets)_\(currentTheme.id)"),
+        let theme = Theme.themes.first(where: { $0.id == savedThemeID }) ?? .classic
+        currentTheme = theme
+
+        // Charger les prétens sauvegardés pour ce thème (variables locales : self pas encore disponible)
+        if let storedData = UserDefaults.standard.data(forKey: "\(Keys.presets)_\(theme.id)"),
            let decoded = try? JSONDecoder().decode(ThemePresets.self, from: storedData) {
             presets = decoded
         } else {
             // Première utilisation : utiliser les prétens du thème actif
-            presets = currentTheme.presets
+            presets = theme.presets
             sauvegarderPresets()
         }
     }
