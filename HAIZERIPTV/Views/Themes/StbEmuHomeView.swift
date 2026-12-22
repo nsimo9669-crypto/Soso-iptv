@@ -1,10 +1,11 @@
 import SwiftUI
 
-/// Accueil du thème STBEmu (style MAG / STBEmu TV) :
-/// barre d'onglets horizontale en haut (LIVE TV, VOD, SÉRIES, FAVORIS, RECHERCHE,
-/// SOURCE, RÉGLAGES) et, sous l'onglet sélectionné, une colonne verticale
-/// (haute, collée à l'onglet) avec le contenu propre à cet onglet.
-/// Les onglets ne naviguent pas : tout se choisit dans la colonne.
+/// Accueil du thème STBEmu (design des photos) :
+/// - grande colonne centrale en verre bleu avec les catégories de l'onglet actif
+///   (FAVORITE / ALL / catégories…), collée à l'onglet du bas ;
+/// - 4 tuiles-onglets en bas : TV, VOD, SERIES, INFO ;
+/// - en passant la télécommande sur un onglet, la colonne change de contenu ;
+/// - horloge en haut à droite, version en bas à droite.
 struct StbEmuHomeView: View {
 
     @ObservedObject var model: AppModel
@@ -14,82 +15,61 @@ struct StbEmuHomeView: View {
     var onNavigate: (Route) -> Void
     var onPlay: (MediaItem) -> Void
 
-    // MARK: - Onglets
-
-    private struct Onglet: Identifiable {
-        let id: String
-        let titre: String
-    }
-
     private struct Ligne: Identifiable {
         let id: String
         let titre: String
         let route: Route
     }
 
-    private let onglets: [Onglet] = [
-        Onglet(id: "live", titre: "LIVE TV"),
-        Onglet(id: "vod", titre: "VOD"),
-        Onglet(id: "series", titre: "SÉRIES"),
-        Onglet(id: "favorites", titre: "FAVORIS"),
-        Onglet(id: "search", titre: "RECHERCHE"),
-        Onglet(id: "sources", titre: "SOURCE"),
-        Onglet(id: "settings", titre: "RÉGLAGES")
+    private let onglets = ["TV", "VOD", "SERIES", "INFO"]
+    private let arts = [
+        "https://sc02.alicdn.com/kf/Aa9e92f87af5446b8bb7e36545d23d057o.png",
+        "https://sc02.alicdn.com/kf/A352cb8a0f9bd4b89a1ae212d9552bcf5z.png",
+        "https://sc02.alicdn.com/kf/A49d27b7743a54fa791e7c910f5d990ees.png",
+        "https://sc02.alicdn.com/kf/Af3e2f3b4b1e14b9b8e2c3d4a5b6c7d8e.png"
     ]
 
     @State private var actif: Int = 0
     @State private var now = Date()
-    @FocusState private var focusTab: Int?
+    @FocusState private var focusOnglet: Int?
 
     private let clock = Timer.publish(every: 20, on: .main, in: .common).autoconnect()
 
-    // MARK: - Données
+    // MARK: - Contenu de la colonne
 
     private func lignes(pour index: Int) -> [Ligne] {
-        switch onglets[index].id {
-        case "live":
-            let cats = library.ordered(model.categories(
-                kind: .live,
-                hidden: library.data.hiddenCategories,
-                sort: settings.settings.sortMode,
-                radio: .all
-            ))
+        switch index {
+        case 0: // TV
+            let cats = library.ordered(model.categories(kind: .live, hidden: library.data.hiddenCategories,
+                                                         sort: settings.settings.sortMode, radio: .all))
             var l: [Ligne] = [
                 Ligne(id: "fav", titre: "FAVORITE", route: .favorites),
                 Ligne(id: "all", titre: "ALL", route: .liveAt(""))
             ]
-            for c in cats.prefix(8) {
-                l.append(Ligne(id: "cat-\(c.name)", titre: c.name, route: .liveAt(c.name)))
-            }
+            for c in cats.prefix(7) { l.append(Ligne(id: "c-\(c.name)", titre: c.name, route: .liveAt(c.name))) }
             return l
-        case "vod":
+        case 1: // VOD
+            let cats = library.ordered(model.categories(kind: .vod, hidden: library.data.hiddenCategories,
+                                                         sort: settings.settings.sortMode, radio: .all))
+            var l: [Ligne] = [Ligne(id: "vod-all", titre: "TOUS LES FILMS", route: .vod)]
+            for c in cats.prefix(7) { l.append(Ligne(id: "v-\(c.name)", titre: c.name, route: .vod)) }
+            return l
+        case 2: // SERIES
+            let cats = library.ordered(model.categories(kind: .series, hidden: library.data.hiddenCategories,
+                                                         sort: settings.settings.sortMode, radio: .all))
+            var l: [Ligne] = [Ligne(id: "ser-all", titre: "TOUTES LES SÉRIES", route: .series)]
+            for c in cats.prefix(7) { l.append(Ligne(id: "s-\(c.name)", titre: c.name, route: .series)) }
+            return l
+        default: // INFO
             return [
-                Ligne(id: "vod-all", titre: "TOUS LES FILMS", route: .vod),
-                Ligne(id: "vod-search", titre: "RECHERCHER UN FILM", route: .search)
+                Ligne(id: "i-fav", titre: "FAVORIS", route: .favorites),
+                Ligne(id: "i-search", titre: "RECHERCHE", route: .search),
+                Ligne(id: "i-sources", titre: "SOURCE", route: .sources),
+                Ligne(id: "i-settings", titre: "RÉGLAGES", route: .settings),
+                Ligne(id: "i-theme", titre: "THÈME", route: .theme),
+                Ligne(id: "i-remote", titre: "TÉLÉCOMMANDE", route: .remote),
+                Ligne(id: "i-logs", titre: "JOURNAL", route: .logs)
             ]
-        case "series":
-            return [
-                Ligne(id: "series-all", titre: "TOUTES LES SÉRIES", route: .series),
-                Ligne(id: "series-search", titre: "RECHERCHER UNE SÉRIE", route: .search)
-            ]
-        case "favorites":
-            return [
-                Ligne(id: "fav-ch", titre: "CHAÎNES FAVORITES", route: .favorites),
-                Ligne(id: "fav-search", titre: "RECHERCHE", route: .search)
-            ]
-        case "search":
-            return [Ligne(id: "search-all", titre: "RECHERCHE GLOBALE", route: .search)]
-        case "sources":
-            return [Ligne(id: "sources-manage", titre: "GÉRER LES SOURCES", route: .sources)]
-        case "settings":
-            return [
-                Ligne(id: "set-main", titre: "RÉGLAGES", route: .settings),
-                Ligne(id: "set-theme", titre: "THÈME", route: .theme),
-                Ligne(id: "set-remote", titre: "TÉLÉCOMMANDE", route: .remote),
-                Ligne(id: "set-logs", titre: "JOURNAL", route: .logs)
-            ]
-        default:
-            return []
         }
     }
 
@@ -114,133 +94,112 @@ struct StbEmuHomeView: View {
             fond
 
             VStack(spacing: 0) {
-                // Horloge en haut à droite
                 HStack {
                     Spacer()
-                    Text(heure)
-                        .font(.system(size: 20, weight: .semibold))
-                        .foregroundColor(.white.opacity(0.92))
+                    Text(heure).font(.system(size: 20, weight: .semibold)).foregroundColor(.white.opacity(0.92))
                 }
-                .padding(.horizontal, 46)
-                .padding(.top, 22)
-
-                // Barre d'onglets + colonne sous l'onglet actif
-                HStack(alignment: .top, spacing: 10) {
-                    ForEach(Array(onglets.enumerated()), id: \.element.id) { index, onglet in
-                        VStack(spacing: 0) {
-                            Button(action: { actif = index }) {
-                                Text(onglet.titre)
-                                    .font(.system(size: 17, weight: .bold))
-                                    .lineLimit(1)
-                                    .padding(.horizontal, 16)
-                                    .frame(height: 46)
-                                    .frame(width: 232)
-                                    .foregroundColor(actif == index ? Color(hex: 0x061E54) : .white)
-                                    .background(
-                                        RoundedRectangle(cornerRadius: 10)
-                                            .fill(actif == index ? Color(hex: 0xF1F6FF) : Color.white.opacity(0.10))
-                                    )
-                                    .overlay(
-                                        RoundedRectangle(cornerRadius: 10)
-                                            .stroke(actif == index ? Color(hex: 0x67E8F9) : Color(hex: 0x96BEF5).opacity(0.25),
-                                                    lineWidth: actif == index ? 2 : 1)
-                                    )
-                            }
-                            .buttonStyle(.plain)
-                            .focused($focusTab, equals: index)
-
-                            if actif == index {
-                                colonne(pour: index)
-                                    .frame(width: 232, height: 600, alignment: .top)
-                                    .padding(.top, 6)
-                            }
-                        }
-                        .frame(width: 232, alignment: .top)
-                    }
-                }
-                .padding(.horizontal, 30)
-                .padding(.top, 10)
+                .padding(.horizontal, 46).padding(.top, 22)
 
                 Spacer(minLength: 0)
+
+                colonne
+                    .frame(width: 660, height: 540)
+
+                Spacer(minLength: 0)
+
+                ongletsBas
+                    .padding(.bottom, 34)
             }
 
-            // Version en bas à droite
             VStack {
                 Spacer()
                 HStack {
                     Spacer()
-                    Text(versionTexte)
-                        .font(.system(size: 14, weight: .medium))
-                        .foregroundColor(.white.opacity(0.62))
+                    Text(versionTexte).font(.system(size: 14, weight: .medium)).foregroundColor(.white.opacity(0.62))
                 }
-                .padding(.horizontal, 32)
-                .padding(.bottom, 14)
+                .padding(.horizontal, 32).padding(.bottom, 14)
             }
         }
         .onReceive(clock) { now = $0 }
-        .onChange(of: focusTab) { nouveau in
+        .onChange(of: focusOnglet) { nouveau in
             if let n = nouveau { actif = n }
         }
     }
 
-    // MARK: - Colonne de l'onglet
+    // MARK: - Colonne centrale
 
-    private func colonne(pour index: Int) -> some View {
-        let items = lignes(pour: index)
+    private var colonne: some View {
+        let items = lignes(pour: actif)
         return ScrollView {
-            VStack(spacing: 6) {
+            VStack(spacing: 8) {
                 ForEach(items) { ligne in
                     Button(action: { onNavigate(ligne.route) }) {
                         HStack(spacing: 10) {
-                            if onglets[index].id == "live" && ligne.id.hasPrefix("cat-") {
+                            if actif == 0 && ligne.id.hasPrefix("c-") {
                                 Image(systemName: "circle.grid.2x2.fill")
-                                    .font(.system(size: 12, weight: .semibold))
-                                    .foregroundColor(Color(hex: 0x67E8F9))
-                                Text("|")
-                                    .font(.system(size: 15, weight: .bold))
-                                    .foregroundColor(.white.opacity(0.45))
+                                    .font(.system(size: 12, weight: .semibold)).foregroundColor(Color(hex: 0x67E8F9))
+                                Text("|").font(.system(size: 15, weight: .bold)).foregroundColor(.white.opacity(0.45))
                             }
-                            Text(ligne.titre)
-                                .font(.system(size: 16, weight: .semibold))
-                                .lineLimit(1)
+                            Text(ligne.titre).font(.system(size: 18, weight: .semibold)).lineLimit(1)
                             Spacer()
-                            Image(systemName: "chevron.right")
-                                .font(.system(size: 12, weight: .semibold))
-                                .foregroundColor(.white.opacity(0.55))
+                            Image(systemName: "star").font(.system(size: 14, weight: .semibold))
                         }
-                        .padding(.horizontal, 14)
-                        .frame(height: 46)
+                        .padding(.horizontal, 16)
+                        .frame(height: 50)
                         .foregroundColor(.white)
-                        .background(
-                            RoundedRectangle(cornerRadius: 9)
-                                .fill(Color.white.opacity(0.10))
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 9)
-                                .stroke(Color(hex: 0x96BEF5).opacity(0.22), lineWidth: 1)
-                        )
+                        .background(RoundedRectangle(cornerRadius: 9).fill(Color.white.opacity(0.10)))
+                        .overlay(RoundedRectangle(cornerRadius: 9).stroke(Color(hex: 0x96BEF5).opacity(0.22), lineWidth: 1))
                     }
                     .buttonStyle(.plain)
                 }
             }
-            .padding(10)
+            .padding(12)
         }
         .background(
-            RoundedRectangle(cornerRadius: 14)
+            RoundedRectangle(cornerRadius: 16)
                 .fill(LinearGradient(colors: [Color(hex: 0x12306E).opacity(0.94), Color(hex: 0x0B1C46).opacity(0.94)],
                                      startPoint: .top, endPoint: .bottom))
         )
-        .overlay(
-            RoundedRectangle(cornerRadius: 14).stroke(Color(hex: 0x82B9FF).opacity(0.45), lineWidth: 1)
-        )
+        .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color(hex: 0x82B9FF).opacity(0.45), lineWidth: 1))
+    }
+
+    // MARK: - Onglets du bas (tuiles)
+
+    private var ongletsBas: some View {
+        HStack(spacing: 26) {
+            ForEach(Array(onglets.enumerated()), id: \.offset) { index, titre in
+                Button(action: { actif = index }) {
+                    ZStack {
+                        if index < 3 {
+                            RemoteImage(url: arts[index], contentMode: .fill)
+                                .frame(width: 470, height: 170).clipped()
+                        } else {
+                            LinearGradient(colors: [Color(hex: 0x1E6BF1), Color(hex: 0x0B1C46)],
+                                           startPoint: .topLeading, endPoint: .bottomTrailing)
+                                .frame(width: 470, height: 170)
+                        }
+                        Text(titre)
+                            .font(.system(size: 34, weight: .heavy, design: .rounded))
+                            .foregroundColor(.white)
+                            .shadow(color: .black.opacity(0.65), radius: 6, x: 0, y: 2)
+                    }
+                    .frame(width: 470, height: 170)
+                    .clipShape(RoundedRectangle(cornerRadius: 14))
+                    .overlay(RoundedRectangle(cornerRadius: 14)
+                        .stroke(actif == index ? Color(hex: 0x67E8F9) : Color.white.opacity(0.22),
+                                lineWidth: actif == index ? 3 : 1))
+                }
+                .buttonStyle(.plain)
+                .focused($focusOnglet, equals: index)
+            }
+        }
     }
 
     // MARK: - Fond
 
     private var fond: some View {
         ZStack {
-            LinearGradient(colors: [Color(hex: 0x12306E), Color(hex: 0x0B1C46)],
-                           startPoint: .top, endPoint: .bottom)
+            LinearGradient(colors: [Color(hex: 0x12306E), Color(hex: 0x0B1C46)], startPoint: .top, endPoint: .bottom)
             RadialGradient(colors: [Color(hex: 0x1E6BF1).opacity(0.45), Color.clear],
                            center: .init(x: 0.5, y: 0.05), startRadius: 30, endRadius: 1100)
             RadialGradient(colors: [Color(hex: 0x041744).opacity(0.55), Color.clear],
