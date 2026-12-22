@@ -46,19 +46,19 @@ struct StbEmuHomeView: View {
                 Ligne(id: "fav", titre: "FAVORITE", route: .favorites),
                 Ligne(id: "all", titre: "ALL", route: .liveAt(""))
             ]
-            for c in cats.prefix(7) { l.append(Ligne(id: "c-\(c.name)", titre: c.name, route: .liveAt(c.name))) }
+            for c in cats { l.append(Ligne(id: "c-\(c.name)", titre: c.name, route: .liveAt(c.name))) }
             return l
         case 1: // VOD
             let cats = library.ordered(model.categories(kind: .vod, hidden: library.data.hiddenCategories,
                                                          sort: settings.settings.sortMode, radio: .all))
             var l: [Ligne] = [Ligne(id: "vod-all", titre: "TOUS LES FILMS", route: .vod)]
-            for c in cats.prefix(7) { l.append(Ligne(id: "v-\(c.name)", titre: c.name, route: .vod)) }
+            for c in cats { l.append(Ligne(id: "v-\(c.name)", titre: c.name, route: .vod)) }
             return l
         case 2: // SERIES
             let cats = library.ordered(model.categories(kind: .series, hidden: library.data.hiddenCategories,
                                                          sort: settings.settings.sortMode, radio: .all))
             var l: [Ligne] = [Ligne(id: "ser-all", titre: "TOUTES LES SÉRIES", route: .series)]
-            for c in cats.prefix(7) { l.append(Ligne(id: "s-\(c.name)", titre: c.name, route: .series)) }
+            for c in cats { l.append(Ligne(id: "s-\(c.name)", titre: c.name, route: .series)) }
             return l
         default: // INFO
             return [
