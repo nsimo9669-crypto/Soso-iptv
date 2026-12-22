@@ -16,6 +16,7 @@ enum Route: Hashable {
     case seriesDetail(MediaItem)
     case sourceEditor(SourceConfig, Bool)
     case logs
+    case theme
 }
 
 struct PlaybackRequest: Identifiable {
@@ -39,6 +40,7 @@ struct RootView: View {
     @StateObject private var model = AppModel()
     @StateObject private var player = PlayerModel()
     @StateObject private var log = LogStore()
+    @StateObject private var themeManager = ThemeManager.shared
 
     @State private var path: [Route] = []
     @State private var request: PlaybackRequest? = nil
@@ -70,7 +72,16 @@ struct RootView: View {
             }
         }
         .preferredColorScheme(.dark)
-        .tint(Palette.green)
+        .tint(themeManager.currentTheme.accentColor)
+        .themeModifier(theme: themeManager.currentTheme)
+        .environmentObject(themeManager)
+        .environmentObject(settings)
+        .environmentObject(library)
+        .background(
+            LinearGradient(colors: themeManager.currentTheme.backgroundGradient,
+                           startPoint: .topLeading, endPoint: .bottomTrailing)
+                .ignoresSafeArea()
+        )
         .onChange(of: library.data.pinned) { _, liste in
             model.setPinned(Set(liste))
         }
@@ -308,6 +319,8 @@ struct RootView: View {
             })
         case .logs:
             LogView(log: log)
+        case .theme:
+            SettingsThemeView()
         case .remote:
             RemoteSettingsView(settings: settings)
         }

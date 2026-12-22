@@ -14,44 +14,33 @@ struct SettingsThemeView: View {
     // MARK: - Body
     
     var body: some View {
-        NavigationView {
-            ScrollView {
-                VStack(spacing: 28) {
-                    // En-tête
-                    themeHeaderSection
-                    
-                    // Liste des thèmes
-                    themeSelectionSection
-                    
-                    // Informations de migration
-                    migrationInfoSection
-                    
-                    // Bouton de restauration
-                    restoreButtonSection
-                }
-                .padding(24)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .navigationTitle("Thème")
-                #if os(iOS)
-                .navigationBarTitleDisplayMode(.large)
-                #endif
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) {
-                        Button("Terminé") {
-                            // Retour sans changement
-                        }
-                    }
-                }
+        ScrollView {
+            VStack(spacing: 28) {
+                // En-tête
+                themeHeaderSection
+
+                // Liste des thèmes
+                themeSelectionSection
+
+                // Informations de migration
+                migrationInfoSection
+
+                // Bouton de restauration
+                restoreButtonSection
             }
-            .background(
-                LinearGradient(
-                    colors: themeManager.currentTheme.backgroundGradient,
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
-                )
-            )
-            .foregroundColor(themeManager.currentTheme.accentColor)
+            .padding(24)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .navigationTitle("Thème")
         }
+        .background(
+            LinearGradient(
+                colors: themeManager.currentTheme.backgroundGradient,
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+            .ignoresSafeArea()
+        )
+        .foregroundColor(themeManager.currentTheme.accentColor)
     }
     
     // MARK: - En-tête
@@ -199,10 +188,7 @@ struct SettingsThemeView: View {
     }
     
     private func resetToDefaults() {
-        // Réinitialiser aux présets par défaut du thème actuel
-        themeManager.presets = ThemeManager.presetsParDefaut(pour: themeManager.currentTheme)
-        // Sauvegarder immédiatement
-        themeManager.sauvegarderPresets()
+        themeManager.resetPresets()
     }
     
     private func exportPresets() {

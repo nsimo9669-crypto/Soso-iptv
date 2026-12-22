@@ -45,10 +45,10 @@ struct Theme: Identifiable {
         id: "classic",
         name: "Classique",
         iconName: "theme_classic",
-        accentColor: Color(hex: 0x007AFF), // Bleu Apple par défaut
+        accentColor: Color(hex: 0x38BDF8), // Cyan de l'interface actuelle
         backgroundGradient: [
-            Color(hex: 0xFFFFFF),
-            Color(hex: 0xF5F5F7)
+            Color(hex: 0x041744), // abyss
+            Color(hex: 0x0F4EC2)  // sapphire
         ],
         fontFamily: "SF Pro Text",
         presets: ThemePresets(
@@ -84,12 +84,12 @@ struct Theme: Identifiable {
         id: "night",
         name: "Noir",
         iconName: "theme_night",
-        accentColor: Color(hex: 0xFFFFFF), // Blanc pour thème nuit
+        accentColor: Color(hex: 0xFBBF24), // Ambre pour le thème nuit
         backgroundGradient: [
-            Color(hex: 0x1A1A1A),
+            Color(hex: 0x111111),
             Color(hex: 0x252526)
         ],
-        fontFamily: "SF Pro Text",
+        fontFamily: "SF Pro Rounded",
         presets: ThemePresets(
             showLogos: true,
             showLogosDefault: true,
