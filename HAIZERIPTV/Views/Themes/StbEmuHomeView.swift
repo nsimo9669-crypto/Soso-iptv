@@ -113,19 +113,27 @@ struct StbEmuHomeView: View {
     /// Elle ne lit que quelques propriétés, alors que le calcul complet des
     /// sept listes parcourt toutes les catégories.
     private var signature: String {
-        [
-            settings.activeSource?.id.uuidString ?? "-",
-            settings.activeSource?.displayName ?? "-",
-            String(settings.settings.sortMode.rawValue),
-            String(library.data.hiddenCategories.count),
-            library.data.hiddenCategories.joined(separator: ","),
-            String(library.data.categoryOrder.count),
-            String(model.items.count),
-            String(genresVod.genres.count),
-            String(genresSeries.genres.count),
-            genresVod.ready ? "1" : "0",
-            genresSeries.ready ? "1" : "0"
-        ].joined(separator: "|")
+        // Écrit en étapes séparées : une seule expression avec autant de
+        // conversions demande au compilateur un temps de vérification de type
+        // déraisonnable (il abandonne).
+        var parties: [String] = []
+        parties.reserveCapacity(11)
+        if let source = settings.activeSource {
+            parties.append(source.id.uuidString)
+            parties.append(source.displayName)
+        } else {
+            parties.append("-")
+        }
+        parties.append(settings.settings.sortMode.rawValue)
+        parties.append(String(library.data.hiddenCategories.count))
+        parties.append(library.data.hiddenCategories.joined(separator: ","))
+        parties.append(String(library.data.categoryOrder.count))
+        parties.append(String(model.items.count))
+        parties.append(String(genresVod.genres.count))
+        parties.append(String(genresSeries.genres.count))
+        parties.append(genresVod.ready ? "1" : "0")
+        parties.append(genresSeries.ready ? "1" : "0")
+        return parties.joined(separator: "|")
     }
 
     private func lignes(pour index: Int) -> [Ligne] {
