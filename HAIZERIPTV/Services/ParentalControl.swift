@@ -53,21 +53,32 @@ final class ParentalControl: ObservableObject {
         return digest.map { String(format: "%02x", $0) }.joined()
     }
 
-    /// Enregistre un nouveau code PIN (4 chiffres).
+    /// Enregistre un nouveau code PIN (4 chiffres décimaux).
     @discardableResult
     func setPin(_ pin: String) -> Bool {
         let propre = pin.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard propre.count == 4, propre.allSatisfy({ $0.isNumber }) else { return false }
+        // Chiffres ASCII uniquement : isNumber laisserait passer les chiffres
+        // arabes/indiens (٤, ४…), impossibles à ressaisir au clavier de l'app.
+        guard propre.count == 4, propre.allSatisfy({ $0 == "0" ... "9" }) else { return false }
         let salt = UUID().uuidString
         defaults.set(salt, forKey: Keys.pinSalt)
         defaults.set(Self.empreinte(propre, salt: salt), forKey: Keys.pinHash)
         return true
     }
 
+    /// Vérifie le code PIN. Échec fermé : sans empreinte enregistrée, aucun
+    /// code n'est accepté (le code a disparu → le verrou reste verrouillé,
+    /// pas le contraire).
     func verify(_ pin: String) -> Bool {
-        guard let hash = defaults.string(forKey: Keys.pinHash), !hash.isEmpty else { return true }
+        guard let hash = defaults.string(forKey: Keys.pinHash), !hash.isEmpty else { return false }
+        let propre = pin.trimmingCharacters(in: .whitespacesAndNewlines)
         let salt = defaults.string(forKey: Keys.pinSalt) ?? ""
-        return Self.empreinte(pin, salt: salt) == hash
+        // Comparaison en temps constant : la longueur est déjà fixée (64 hex),
+        // le SHA-256 n'offre pas d'oracle de plus ici.
+        let candidate = Self.empreinte(propre, salt: salt)
+        var diff = 0
+        for (a, b) in zip(candidate.unicodeScalars, hash.unicodeScalars) { diff |= a.value ^ b.value }
+        return diff == 0
     }
 
     /// Efface le code et désactive le contrôle.

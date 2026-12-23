@@ -148,6 +148,14 @@ final class PlayerModel: ObservableObject {
         generation += 1
         retryTask?.cancel()
         retryTask = nil
+        // Les watchdogs et le jeton du contenu precedent sont inutiles : un
+        // readyWatchdog expiré au chargement lançait handleFailure() au milieu
+        // de la lecture suivante (bascule AVPlayer → VLC comprise).
+        token += 1
+        readyWatchdog?.cancel()
+        readyWatchdog = nil
+        stallWatchdog?.cancel()
+        stallWatchdog = nil
         self.title = title
         self.subtitle = subtitle
         // Dernier verrou avant le lecteur : seules des adresses complètes et
@@ -158,6 +166,8 @@ final class PlayerModel: ObservableObject {
         self.candidateCount = max(candidates.count, 1)
         self.autoFailover = autoFailover
         self.isLive = isLive
+        self.audioTracks = []
+        self.subtitleTracks = []
         self.aspect = aspect
         self.errorText = nil
         self.notice = nil
@@ -204,6 +214,11 @@ final class PlayerModel: ObservableObject {
             return
         }
 
+        // On repasse sur AVPlayer : couper libVLC, sinon l'ancien flux
+        // (et son audio) continuait en arriere-plan sous le nouveau.
+        if useVLC, !engineVLC {
+            VLCEngine.shared.stop()
+        }
         guard let url = URL(string: first) else {
             errorText = "Adresse de flux invalide."
             return
@@ -456,7 +471,6 @@ final class PlayerModel: ObservableObject {
             VLCEngine.shared.playNow()
             isPlaying = true
             lastEvent = "Lecture"
-            scheduleOSDHide()
             return
         }
         activePlayer.play()
@@ -610,7 +624,27 @@ final class PlayerModel: ObservableObject {
             reload()
             return
         }
-        activeIndex = (activeIndex + 1) % candidates.count
+        // Si VLC est requis (ou que la chaîne actuelle a besoin de VLC), on
+        // rebascule vers le prochain candidat VLC, pas vers la prochaine
+        // adresse générée par streamVariants qui forcerait AVPlayer sur un
+        // format incompatible.
+        var startingIndex = activeIndex
+        if useVLC {
+            // On cherche le prochain candidat offrant des extensions compatibles
+            // avec libVLC : on teste avec la même logique que resolveStream
+            let vlcExtras = ["mkv", "avi", "divx", "flv", "wmv", "iso"]
+            for i in 1...candidates.count {
+                startingIndex = (activeIndex + i) % candidates.count
+                if let token = StreamAddress.firstURLToken(candidates[startingIndex]) {
+                    let ext = (token.split(separator: "?").first ?? "") as String
+                    let dot = ext.lastIndex(of: ".")
+                    if let dot, dot < ext.count - 1, vlcExtras.contains(ext[ext.index(after: dot)...].lowercased()) {
+                        break
+                    }
+                }
+            }
+        }
+        activeIndex = startingIndex
         guard let url = URL(string: candidates[activeIndex]) else { return }
         lastEvent = "Nouvelle tentative \(activeIndex + 1)/\(candidates.count)"
         errorText = nil
@@ -627,8 +661,11 @@ final class PlayerModel: ObservableObject {
         if useVLC {
             started = false
             activeSlot = 0
+            // En direct, la reprise repart du bord du flux (pas de position
+            // figee), et le moteur doit savoir que c'est un direct pour le
+            // tamponnage et les relances.
             VLCEngine.shared.open(url: url.absoluteString, headers: effectiveHeaders,
-                                  startAt: position)
+                                  startAt: isLive ? 0 : position, live: isLive)
             isBuffering = true
             return
         }
@@ -662,9 +699,9 @@ final class PlayerModel: ObservableObject {
         isBuffering = true
         errorText = nil
         let generationCourante = generation
-        Task { @MainActor in
+        Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: 1_000_000_000)
-            guard generationCourante == self.generation, !self.pauseUtilisateur else { return }
+            guard let self, generationCourante == self.generation, !self.pauseUtilisateur else { return }
             if let fournisseur = self.resolveFresh {
                 let frais = await fournisseur()
                 guard generationCourante == self.generation else { return }
@@ -694,15 +731,26 @@ final class PlayerModel: ObservableObject {
         // Deux essais suffisent ; ensuite on annonce clairement l'echec.
         let essaisMax = isLive ? 2 : candidates.count
 
-        // On épuise d'abord les adresses connues, sans rien changer à l'écran.
-        if autoFailover, essaisMax > 1, activeIndex < min(essaisMax, candidates.count) - 1 {
-            activeIndex += 1
-            if let url = URL(string: candidates[activeIndex]) {
-                lastEvent = "Essai \(activeIndex + 1)/\(candidates.count)"
-                start(url: url, resumeAt: position)
-                return
+        // Si VLC est requis (ou que la variante courante a besoin de VLC), on
+        // saute directement vers le prochain compatible VLC au lieu
+        // d'essayer AVPlayer qui refusera le conteneur.
+        if useVLC || (activeIndex > 0 && StreamAddress.requiresVLC(candidates[activeIndex - 1])) {
+            for i in 1...candidates.count {
+                let idx = (activeIndex + i - 1) % candidates.count
+                if let token = StreamAddress.firstURLToken(candidates[idx]) {
+                    let ext = (token.split(separator: "?").first ?? "") as String
+                    let dot = ext.lastIndex(of: ".")
+                    if let dot, dot < ext.count - 1, ["mkv","avi","divx","flv","wmv","iso"].contains(ext[ext.index(after: dot)...].lowercased()) {
+                        activeIndex = idx
+                        lastEvent = "Essai \(activeIndex + 1)/\(candidates.count) · VLC"
+                        start(url: candidates[idx], resumeAt: position)
+                        return
+                    }
+                }
             }
         }
+        lastEvent = "Essai \(activeIndex + 1)/\(candidates.count)"
+        start(url: candidates[activeIndex], resumeAt: position)
 
         if isLive {
             // En direct, l'utilisateur a demandé CETTE chaîne : on la relance
@@ -724,9 +772,18 @@ final class PlayerModel: ObservableObject {
         lastEvent = "Erreur"
     }
 
+        readyWatchdog?.cancel()
+        stallWatchdog?.cancel()
+        isBuffering = false
+        isSwitching = false
+        isPlaying = false
+        errorText = readable
+        lastEvent = "Erreur"
+    }
+
     /// Affiche la chaîne demandée avec la raison de l'échec, puis retente la
     /// même chaîne toute les secondes jusqu'à ce qu'elle réponde ou que
-    /// l'utilisateur zappe.
+    /// l'utilisateur zipe.
     private func startChannelRetry(reason: String) {
         readyWatchdog?.cancel()
         stallWatchdog?.cancel()
@@ -851,8 +908,11 @@ final class PlayerModel: ObservableObject {
                 .map { CMTimeGetSeconds($0.start) + CMTimeGetSeconds($0.duration) - seconds }
                 .max() ?? 0
             bufferAhead = max(0, ahead)
-            // D1 : pourcentage de tampon, cible 10 s d'avance.
-            bufferPct = min(100, Int((max(0, ahead) / 10.0) * 100))
+            // D1 : pourcentage de tampon, cible 10 s d'avance. Infinité
+            // (chargement non declare) : borne AVANT la conversion en Int,
+            // sinon Int(+) crashait.
+            let avance = ahead.isFinite ? ahead : 0
+            bufferPct = min(100, Int((max(0, avance) / 10.0) * 100))
             if item.isPlaybackLikelyToKeepUp { isBuffering = false }
             // 2.84 : time-shift du direct — fenêtre seekable du manifest HLS.
             if isLive {
@@ -887,12 +947,15 @@ final class PlayerModel: ObservableObject {
         isPlaying = activePlayer.rate > 0
     }
 
+    private var currentTokenAtObserveEnd: Int = 0
+
     private func observeEnd() {
         NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: nil, queue: .main) { [weak self] note in
             Task { @MainActor in
                 guard let self else { return }
                 guard let ended = note.object as? AVPlayerItem,
                       ended === self.activePlayer.currentItem else { return }
+                guard currentTokenAtObserveEnd == self.token else { return }
                 self.isPlaying = false
                 self.lastEvent = "Fin de lecture"
                 Diagnostics.shared.logPlayback(String(format: "EndReached %.0f s", self.position))

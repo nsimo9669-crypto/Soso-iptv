@@ -37,8 +37,17 @@ enum M3UParser {
             if line.uppercased().hasPrefix("#EXTINF") {
                 pending = attributes(of: line)
                 pendingGroup = pending["group-title"] ?? groupDirective
-                if let range = line.range(of: ",", options: .backwards) {
-                    pendingName = String(line[range.upperBound...]).trimmingCharacters(in: .whitespaces)
+                // Le nom suit la virgule qui FERMЕ les attributs (hors guillemets) :
+                // la dernière virgule de la ligne tronquait les noms avec virgule
+                // (« Bad Boys, The Return »).
+                var enGuillemets = false
+                var nameIndex: String.Index? = nil
+                for (i, c) in line.enumerated() where c == "," || c == "\"" {
+                    if c == "\"" { enGuillemets.toggle() }
+                    else if !enGuillemets { nameIndex = line.index(line.startIndex, offsetBy: i); break }
+                }
+                if let start = nameIndex {
+                    pendingName = String(line[line.index(after: start)...]).trimmingCharacters(in: .whitespaces)
                 }
                 if pendingName.isEmpty { pendingName = pending["tvg-name"] ?? "" }
                 continue
@@ -52,8 +61,13 @@ enum M3UParser {
             if line.hasPrefix("#") { continue }
 
             // ligne d'URL
-            guard line.lowercased().hasPrefix("http") else { continue }
-            let name = cleanName(pendingName.isEmpty ? URL(string: line)?.lastPathComponent ?? "Chaîne" : pendingName)
+            // rtsp / rtmp / udp / mms : libVLC les lit, AVPlayer non. Le
+            // filtre « http » du parsing les jetait du catalogue.
+            let minces = line.lowercased()
+            let lisible = ["http://", "https://", "rtsp://", "rtmp://", "udp://", "rtp://", "mms://"]
+            guard lisible.contains(where: { minces.hasPrefix($0) }) else { continue }
+            let propreURL = line.replacingOccurrences(of: " ", with: "%20")
+            let name = cleanName(pendingName.isEmpty ? URL(string: propreURL)?.lastPathComponent ?? "Chaîne" : pendingName)
             let category = pendingGroup.isEmpty ? "Toutes les chaînes" : cleanName(pendingGroup)
             let kind = contentType(url: line, category: category, name: name)
             let isRadio = looksLikeRadio(name: name, category: category)
@@ -99,11 +113,13 @@ enum M3UParser {
             return .series
         }
         let path = URL(string: url)?.path.lowercased() ?? url.lowercased()
-        let vodExtensions = [".mp4", ".mkv", ".avi", ".mov", ".m4v", ".webm", ".wmv", ".flv", ".ts"]
+        let vodExtensions = [".mp4", ".mkv", ".avi", ".mov", ".m4v", ".webm", ".wmv", ".flv"]
         if vodExtensions.contains(where: { path.hasSuffix($0) }) {
-            return lowerCategory.contains("vod") || lowerCategory.contains("film") || lowerCategory.contains("cinema") || lowerCategory.contains("cinéma")
-                ? .vod
-                : .vod
+            // Un conteneur vidéo = film seulement si la catégorie le dit ;
+            // sinon c'est un direct (le .ts du live n'est PAS un film).
+            let estVod = lowerCategory.contains("vod") || lowerCategory.contains("film")
+                || lowerCategory.contains("cinema") || lowerCategory.contains("cinéma")
+            return estVod ? .vod : .live
         }
         if lowerCategory.contains("vod") || lowerCategory.contains("film") || lowerCategory.contains("cinema") || lowerCategory.contains("cinéma") {
             return .vod

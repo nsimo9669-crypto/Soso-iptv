@@ -422,22 +422,25 @@ struct StalkerService {
             // l'horaire encadre l'instant present, sinon la premiere.
             let maintenant = Date()
             var choisie: [String: Any] = rows[0]
-            for ligne in rows {
+            var choisiIndex = 0
+            for (index, ligne) in rows.enumerated() {
                 let debut = Self.dateEpg(ligne.string("time")) ?? Self.dateEpg(ligne.string("start_timestamp"))
                 let fin = Self.dateEpg(ligne.string("time_to")) ?? Self.dateEpg(ligne.string("stop_timestamp"))
                 if let debut, let fin, debut <= maintenant, maintenant < fin {
                     choisie = ligne
+                    choisiIndex = index
                     break
                 }
             }
             info.current = cleanName(choisie.string("name"))
             info.start = Self.dateEpg(choisie.string("time")) ?? Self.dateEpg(choisie.string("start_timestamp"))
             info.end = Self.dateEpg(choisie.string("time_to")) ?? Self.dateEpg(choisie.string("stop_timestamp"))
-            if let index = rows.firstIndex(where: { ($0["id"] as? String) == (choisie["id"] as? String) }),
-               index + 1 < rows.count {
-                info.next = cleanName(rows[index + 1].string("name"))
-            } else if rows.count > 1 {
-                info.next = cleanName(rows[1].string("name"))
+            // L'identifiant manque parfois : la recherche par id repondait
+            // `nil == nil` au premier rang. On suit l'index reel de la
+            // ligne choisie, et on n'annonce le programme suivant que s'il
+            // existe VRAIMENT apres la choisie.
+            if choisiIndex + 1 < rows.count {
+                info.next = cleanName(rows[choisiIndex + 1].string("name"))
             }
             if !info.current.isEmpty {
                 await Diagnostics.shared.epg("canal \(channelID) : \(info.current) (direct portail)")
@@ -451,8 +454,11 @@ struct StalkerService {
     /// une chaine « yyyy-MM-dd HH:mm:ss ».
     static func dateEpg(_ brut: String) -> Date? {
         guard !brut.isEmpty else { return nil }
-        if let secondes = Double(brut), secondes > 1_000_000_000 {
-            return Date(timeIntervalSince1970: secondes)
+        if let secondes = Double(brut) {
+            // Horodatage Unix : si > 10e9, c'est en millisecondes, on divise.
+            var s = secondes
+            if s > 10_000_000_000 { s /= 1000 }
+            return Date(timeIntervalSince1970: s)
         }
         let formats = ["yyyy-MM-dd HH:mm:ss", "yyyy-MM-dd'T'HH:mm:ssZ", "dd.MM.yyyy HH:mm"]
         let df = DateFormatter()
@@ -462,6 +468,30 @@ struct StalkerService {
             if let d = df.date(from: brut) { return d }
         }
         return nil
+    }
+
+    /// Programme à partir d'un dictionnaire JSON brut (ligne du guide).
+    /// Utilisé par guideGlobal et EpgEngine.programmes pour éviter la
+    /// construction de JSON par interpolation de string (titre avec \/newlines
+    /// casse le JSON et fait disparaître les programmes silencieusement).
+    static func programme(from ligne: [String: Any]) -> EpgProgramme? {
+        guard let titre = ligne.string("name"), !titre.isEmpty else { return nil }
+        let brutDebut = ligne.string("start_timestamp").isEmpty ? ligne.string("time") : ligne.string("start_timestamp")
+        let brutFin = ligne.string("stop_timestamp").isEmpty ? ligne.string("time_to") : ligne.string("stop_timestamp")
+        var debut: Date? = nil
+        var fin: Date? = nil
+        if let secondes = Double(brutDebut) {
+            var s = secondes
+            if s > 10_000_000_000 { s /= 1000 }
+            debut = Date(timeIntervalSince1970: s)
+        }
+        if let secondes = Double(brutFin) {
+            var s = secondes
+            if s > 10_000_000_000 { s /= 1000 }
+            fin = Date(timeIntervalSince1970: s)
+        }
+        guard let d = debut, let f = fin, f > d else { return nil }
+        return EpgProgramme(titre: nettoyer(titre), debut: d, fin: f, brutDebut: brutDebut, brutFin: brutFin)
     }
 
     /// 2.66 : test detaille, endpoint par endpoint. Affiche pour chacun le
@@ -523,8 +553,12 @@ struct StalkerService {
             rows = await pagedChannelsParallel(token: token, endpoint: endpoint)
         }
 
+        // Liste vide = on renvoie [] (pas d'exception) : c'est l'appelant qui
+        // tente alors le repli genre par genre (chainesParGenre). Un throw ici
+        // sautait au catch et rendait ce repli inatteignable sur les portails
+        // qui ne servent pas get_all_channels.
         guard !rows.isEmpty else {
-            throw LoadError("liste des chaînes vide (portail fermé ou MAC non autorisée)")
+            return []
         }
 
         var items: [MediaItem] = []
@@ -1106,6 +1140,12 @@ struct StalkerService {
                 pageCount = min(max(necessaires, 1), 5000)
             }
             if ajoutes == 0 { break }
+            // Nombre de pages réellement couvertes par ce paquet (avant
+            // l'incrémentation de `page`), pour un estimateur du temps/page
+            // honnête. `derniere - page + 1` évalué après `page = derniere+1`
+            // valait toujours 0 et surestimait `secondeParPage` d'un facteur
+            // `fenetre` (jusqu'à ×8) : le « reste » annoncé était faux.
+            let pagesDuPaquet = max(1, derniere - page + 1)
             page = derniere + 1
             // Avancement de la liste complète (`genre=*`) : c'est le plus gros
             // téléchargement, une ligne figée ferait croire à un blocage.
@@ -1113,7 +1153,7 @@ struct StalkerService {
                 let lues = rows.count
                 let courante = min(page - 1, pageCount)
                 let parall = fenetre
-                let secondeParPage = dureePaquet / Double(max(1, derniere - page + 1))
+                let secondeParPage = dureePaquet / Double(pagesDuPaquet)
                 let restant = Double(max(0, pageCount - courante)) * secondeParPage
                 await MainActor.run {
                     Diagnostics.shared.vod(String(format: "%@ : %d lignes · page %d/%d · x%d · reste %.0fs",
@@ -1584,6 +1624,10 @@ struct StalkerService {
                   let js = j["js"] as? [String: Any],
                   let tok = js["token"] as? String, Self.tokenValide(tok) else { continue }
             Self.remember(token: tok, endpoint: ep, for: source.id)
+            // handshake brut : le profil n'etait pas active (le handshake
+            // normal l'active via activerProfil). Sans get_profile, les
+            // portails qui l'exigent renvoyaient des listes vides ensuite.
+            await activerProfil(token: tok, endpoint: ep)
             return (tok, ep)
         }
         return nil
@@ -1824,8 +1868,22 @@ struct StalkerService {
         let url = "\(endpoint)?type=itv&action=get_all_channels&force_ch_link_check=&JsHttpRequest=1-xml&token=\(enc(token))"
         // 2.55 : 15 s au lieu des 60 s de la session commune. Au-dela, on
         // repart du cache deja affiche au lieu de laisser la barre a 45 %.
-        let probe = try? await Http.probe(fresh(url), headers: headers, timeout: 15)
+        var probe = try? await Http.probe(fresh(url), headers: headers, timeout: 15)
         let (noms, ordreGenres) = await genresTask
+        guard let p = probe else { return load }
+        let corps0 = String(data: p.data, encoding: .utf8) ?? ""
+        // Jeton expire : le portail repond 200 avec un corps du type
+        // « DONTHAVE » / « ACCESSDENIED ». Sans ce repli, le jeton mort
+        // restait en cache et chaque chargement direct ratissait le vide.
+        let maj = corps0.uppercased()
+        if maj.contains("DONTHAVE") || maj.contains("ACCESSDENIED") {
+            Self.invaliderSession(pour: source.id)
+            if let (frToken, frEndpoint) = await session() {
+                let tete = authHeaders(frToken, endpoint: frEndpoint)
+                let urlFrais = "\(frEndpoint)?type=itv&action=get_all_channels&force_ch_link_check=&JsHttpRequest=1-xml&token=\(enc(frToken))"
+                probe = try? await Http.probe(fresh(urlFrais), headers: tete, timeout: 15)
+            }
+        }
         guard let probe else { return load }
         load.bytes = probe.data.count
         load.gzip = probe.gzip

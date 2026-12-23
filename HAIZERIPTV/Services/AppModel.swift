@@ -1130,15 +1130,16 @@ final class AppModel: ObservableObject {
             return ResolvedStream(urls: urls, detail: "", useVLC: true)
         }
 
-        // Une adresse annoncée en .mkv / .avi / .wmv ne sera jamais lue par
+        // Une adresse ANNONCÉE en .mkv / .avi / .wmv ne sera jamais lue par
         // AVFoundation, quelle que soit la version de tvOS. On la confie
         // directement à libVLC : aucune sonde à attendre, donc le film démarre
         // tout de suite. VLC lit aussi le MP4 et le HLS, ce choix ne peut pas
-        // se tromper.
+        // se tromper. On ne teste que l'adresse en tête de liste (l'annonce du
+        // fournisseur) : streamVariants ajoute des formes .mkv/.avi générées,
+        // et les tester ici forcerait libVLC sur n'importe quel film MP4.
         let vlcExtensions = ["mkv", "avi", "divx", "flv", "wmv", "iso"]
-        if let vlcAddress = urls.first(where: {
-            vlcExtensions.contains(splitExtension($0)?.ext.lowercased() ?? "")
-        }) {
+        if let vlcAddress = urls.first,
+           vlcExtensions.contains(splitExtension(vlcAddress)?.ext.lowercased() ?? "") {
             var ordered = [vlcAddress]
             ordered.append(contentsOf: urls.filter { $0 != vlcAddress })
             let label = splitExtension(vlcAddress)?.ext.uppercased() ?? "MKV"

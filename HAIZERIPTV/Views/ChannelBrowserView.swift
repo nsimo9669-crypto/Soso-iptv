@@ -227,10 +227,15 @@ struct LiveTVView: View {
                 await prechargerGuide()
             }
         }
+        .onChange(of: category) { _, _ in
+            // 2c : chaque changement de CATEGORIE revient a l'ordre du
+            // serveur. Le reset est ici (pas dans onChange(of: cacheKey)) :
+            // cacheKey contient aussi sortMode, donc avant, le choix de
+            // tri de l'utilisateur (A-Z, Z-A) etait annule instantanement.
+            settings.settings.sortMode = .original
+        }
         .onChange(of: cacheKey) { _, _ in
             cache = computeChannels()
-            // 2c : chaque changement de categorie revient a l'ordre du serveur.
-            settings.settings.sortMode = .original
         }
         .onDisappear {
             previewJob?.cancel()

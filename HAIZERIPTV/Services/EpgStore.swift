@@ -82,18 +82,13 @@ enum EpgStore {
                 for (canal, brut) in canaux {
                     guard let lignes = brut as? [[String: Any]] else { continue }
                     var prog: [EpgProgramme] = []
-                    var decalage = ""
                     for ligne in lignes {
-                        let titre = StalkerService.nettoyer(ligne.string("name"))
-                        guard !titre.isEmpty else { continue }
-                        let brutDebut = ligne.string("start_timestamp").isEmpty ? ligne.string("time") : ligne.string("start_timestamp")
-                        let brutFin = ligne.string("stop_timestamp").isEmpty ? ligne.string("time_to") : ligne.string("stop_timestamp")
-                        let analyse = StalkerService.programmes("{\"js\":[{\"name\":\"\(titre.replacingOccurrences(of: "\"", with: "'"))\",\"time\":\"\(brutDebut)\",\"time_to\":\"\(brutFin)\"}]}", decalage: &decalage)
-                        prog.append(contentsOf: analyse)
+                        if let p = StalkerService.programme(from: ligne) {
+                            prog.append(p)
+                        }
                     }
                     if !prog.isEmpty {
                         guide.programmes[canal] = prog.sorted { $0.debut < $1.debut }
-                        guide.decalage = decalage
                     }
                 }
             }

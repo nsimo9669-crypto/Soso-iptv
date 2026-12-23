@@ -78,6 +78,7 @@ struct PlayerScreen: View {
     /// automatique apres 8 s sans action.
     @FocusState private var focusMenu: MenuID?
     @State private var menuTask: Task<Void, Never>? = nil
+    @State private var bandeauTask: Task<Void, Never>? = nil
     @State private var showKeypad = false
     @State private var sleepTask: Task<Void, Never>? = nil
     @State private var watchdogTask: Task<Void, Never>? = nil
@@ -94,6 +95,13 @@ struct PlayerScreen: View {
     @State private var repriseCible: Double = 0
     @State private var repriseTache: Task<Void, Never>? = nil
     @Environment(\.scenePhase) private var scenePhase
+
+    // Timers « horloge » (EPG) et « sauvegarde de progression » : un seul
+    // par instance de l'ecran, jamais re-crees a chaque rendu. Cree inline
+    // dans body, ils etaient rebranches a chaque update (position toutes les
+    // 0,5 s) et ne firent jamais : l'horloge et saveProgress restaient figees.
+    private static let epgClock = Timer.publish(every: 15, on: .main, in: .common).autoconnect()
+    private static let saveClock = Timer.publish(every: 10, on: .main, in: .common).autoconnect()
 
     // MARK: Sélecteur deux colonnes du direct (flèche HAUT)
     @State private var browseCategories: [BrowseCategorie] = []
@@ -255,7 +263,7 @@ struct PlayerScreen: View {
         // 2.50j : quand le menu est ouvert, c'est lui qui recoit le focus de la
         // telecommande. Avant, l'image gardait le focus et aucun bouton
         // n'etait atteignable.
-        .focusable(panel == nil && !showKeypad && !subSearch && !subURL && !quickSearch)
+        .focusable(panel == nil && !showKeypad && !subSearch && !subURL && !quickSearch && !miniGuide)
         // 5d : « Reprise a hh:mm:ss » + « Depuis le debut » pendant 5 s.
         .overlay(alignment: .bottomLeading) {
             if let cible = bandeauReprise {
@@ -305,16 +313,22 @@ struct PlayerScreen: View {
             quickSearch = false
             subSearch = false
             subURL = false
+            // La reprise du contenu precedent ne doit pas etre reportee sur
+            // le nouveau : on repart du resumeAt officiel de l'element.
+            repriseCible = 0
+            bandeauReprise = nil
+            repriseTache?.cancel()
+            bandeauTask?.cancel()
             startPlayback()
         }
         .onChange(of: model.position) { _, position in
             verifierIntroAutomatique(position)
         }
-        .onReceive(Timer.publish(every: 15, on: .main, in: .common).autoconnect()) { value in
+        .onReceive(Self.epgClock) { value in
             now = value
         }
         // F2 : toutes les 10 s pendant la lecture, et à la mise en pause.
-        .onReceive(Timer.publish(every: 10, on: .main, in: .common).autoconnect()) { _ in
+        .onReceive(Self.saveClock) { _ in
             if model.isPlaying { saveProgress() }
         }
         .onChange(of: model.isPlaying) { _, playing in
@@ -328,6 +342,9 @@ struct PlayerScreen: View {
             saveProgress()
             sleepTask?.cancel()
             watchdogTask?.cancel()
+            menuTask?.cancel()
+            bandeauTask?.cancel()
+            repriseTache?.cancel()
             model.stop()
             NotificationCenter.default.post(name: .haizerPlayerClosed, object: nil)
         }
@@ -359,7 +376,8 @@ struct PlayerScreen: View {
             }
         }
         .onPlayPauseCommand {
-            model.toggleLivePlayPause()
+            // En direct : pause / reprise du time-shift. En VOD : lecture / pause.
+            if model.isLive { model.toggleLivePlayPause() } else { model.togglePlayPause() }
             model.bumpOSD()
         }
         // 4b : quand le menu est ouvert, les fleches doivent aller au focus
@@ -840,9 +858,13 @@ struct PlayerScreen: View {
         subChargement = true
         model.notice = "Téléchargement des sous-titres…"
         model.bumpOSD()
+        let cible = item.id
         Task { @MainActor in
             do {
                 let cues = try await SubtitleService.downloadOpenSubtitles(resultat)
+                // Le zapping pendant le telechargement a change de contenu :
+                // les sous-titres ne doivent pas s'appliquer a la nouvelle chaine.
+                guard !Task.isCancelled, cible == item.id else { return }
                 guard !cues.isEmpty else { throw SubtitleError.illisible }
                 externalCues = cues
                 externalNom = resultat.name
@@ -850,6 +872,7 @@ struct PlayerScreen: View {
                 model.selectSubtitle(TrackChoice(id: "off", label: "Désactivés", language: ""))
                 model.notice = "Sous-titres chargés · \(cues.count) répliques"
             } catch {
+                guard cible == item.id else { return }
                 model.notice = "Sous-titres : \((error as? LocalizedError)?.errorDescription ?? error.localizedDescription)"
             }
             subChargement = false
@@ -864,15 +887,18 @@ struct PlayerScreen: View {
         subChargement = true
         model.notice = "Chargement des sous-titres…"
         model.bumpOSD()
+        let cible = item.id
         Task { @MainActor in
             do {
                 let cues = try await SubtitleService.load(from: propre)
+                guard !Task.isCancelled, cible == item.id else { return }
                 externalCues = cues
                 externalNom = propre
                 extActif = true
                 model.selectSubtitle(TrackChoice(id: "off", label: "Désactivés", language: ""))
                 model.notice = "Sous-titres chargés · \(cues.count) répliques"
             } catch {
+                guard cible == item.id else { return }
                 model.notice = "Sous-titres : \((error as? LocalizedError)?.errorDescription ?? error.localizedDescription)"
             }
             subChargement = false
@@ -971,7 +997,10 @@ struct PlayerScreen: View {
             // changer de colonne, haut/bas = défiler, OK = choisir).
             DirectBrowserView(
                 currentID: item.id,
-                currentCategory: item.kind == .live ? item.category : "__ALL__",
+                // 2.84 : depuis l'onglet FAVORIS, le panneau ne liste QUE les
+                // favoris. Avant, favMode n'etait lu nulle part ici : le zapping
+                // circulait dans toute la categorie et non dans les favoris.
+                currentCategory: item.kind == .live ? (favMode ? "__FAV__" : item.category) : "__ALL__",
                 categories: browseCategories,
                 groupes: browseGroupes,
                 favoris: browseFavoris,
@@ -1172,8 +1201,9 @@ struct PlayerScreen: View {
         library.toggleFavorite(item)
         favoritePulse = true
         model.bumpOSD()
-        Task {
+        Task { @MainActor in
             try? await Task.sleep(nanoseconds: 400_000_000)
+            guard !Task.isCancelled else { return }
             favoritePulse = false
         }
     }
@@ -1463,10 +1493,14 @@ struct PlayerScreen: View {
         }
         repriseCible = max(0, resumeAt - 5)
         startPlayback()
-        // 5d : bandeau 5 s avec le choix « Depuis le debut ».
+        // 5d : bandeau 5 s avec le choix « Depuis le debut ». Stocké et
+        // annulé : sans cela il effaçait le bandeau d'un nouveau contenu
+        // quelques secondes après un zapping.
         bandeauReprise = repriseCible
-        Task { @MainActor in
+        bandeauTask?.cancel()
+        bandeauTask = Task { @MainActor in
             try? await Task.sleep(nanoseconds: 5_000_000_000)
+            guard !Task.isCancelled else { return }
             bandeauReprise = nil
         }
         verifierReprise(essai: 1)
@@ -1488,18 +1522,21 @@ struct PlayerScreen: View {
     private func verifierReprise(essai: Int) {
         let cible = repriseCible
         guard item.kind != .live, cible > 5 else { return }
-        Task { @MainActor in
+        let cibleID = item.id
+        repriseTache?.cancel()
+        repriseTache = Task { @MainActor in
             try? await Task.sleep(nanoseconds: 3_000_000_000)
+            guard !Task.isCancelled, cibleID == item.id else { return }
             let obtenue = model.position
             if abs(obtenue - cible) < 10 {
-                Diagnostics.shared.resume("cle \(item.id) · demandee \(Int(cible)) s · obtenue \(Int(obtenue)) s · seek oui")
+                Diagnostics.shared.resume("cle \(cibleID) · demandee \(Int(cible)) s · obtenue \(Int(obtenue)) s · seek oui")
                 return
             }
             if essai == 1 {
                 model.seek(to: cible)
                 verifierReprise(essai: 2)
             } else {
-                Diagnostics.shared.resume("cle \(item.id) · demandee \(Int(cible)) s · obtenue \(Int(obtenue)) s · seek non")
+                Diagnostics.shared.resume("cle \(cibleID) · demandee \(Int(cible)) s · obtenue \(Int(obtenue)) s · seek non")
                 model.notice = "Reprise impossible a \(horodatage(cible)) : lecture depuis le debut."
             }
         }
@@ -1531,7 +1568,8 @@ struct PlayerScreen: View {
     }
 
     private func horodatage(_ secondes: Double) -> String {
-        let t = Int(max(0, secondes))
+        guard secondes.isFinite, secondes >= 0 else { return "00:00" }
+        let t = Int(secondes)
         let h = t / 3600, m = (t % 3600) / 60, s = t % 60
         return h > 0 ? String(format: "%d:%02d:%02d", h, m, s) : String(format: "%02d:%02d", m, s)
     }
@@ -1598,8 +1636,9 @@ struct PlayerScreen: View {
             // ou get_short_epg repond vide.
             let info = await EpgStore.maintenant(source: source, canal: channelID)
             guard !Task.isCancelled else { return }
-            // Garde les valeurs courantes des que la requete repond, meme si
-            // « courant » est vide : on ne garde pas d'anciennes valeurs.
+            // Les champs vides de la reponse ne remplacent PAS les valeurs
+            // courantes (un get_epg_info partiel ne doit pas effacer le
+            // titre deja affiche) ; un champ present les remplace entier.
             if !info.courant.isEmpty { epgCurrent = info.courant }
             if !info.suivant.isEmpty { epgNext = info.suivant }
             if info.debut != nil { epgStart = info.debut }

@@ -197,6 +197,10 @@ struct RootView: View {
             }
         }
         .fullScreenCover(item: $request) { req in
+            // 2.84 : le PIN doit rester visible AU-DESSUS du lecteur : avant,
+            // PinPadView vivait dans un overlay du NavigationStack, derrière
+            // cette fullScreenCover — le zapping sur une chaîne verrouillée
+            // montrait l'écran de lecture sans moyen de saisir le code.
             PlayerScreen(
                 model: player,
                 settings: settings,
@@ -216,26 +220,25 @@ struct RootView: View {
                 onResolveFresh: { await freshURLs() }
             )
             .ignoresSafeArea()
+            .overlay {
+                if let cible = pinDemande {
+                    PinPadView(
+                        titre: "Contrôle parental",
+                        sousTitre: "Entre le code PIN pour regarder « \(cible.name) ».",
+                        onComplete: { code in
+                            guard ParentalControl.shared.hasPin, ParentalControl.shared.verify(code) else { return false }
+                            pinDemande = nil
+                            play(cible, bypassParental: true)
+                            return true
+                        },
+                        onAnnuler: { pinDemande = nil }
+                    )
+                    .id(cible.id)
+                }
+            }
         }
         .overlay(alignment: .bottomLeading) {
             DebugOverlay()
-        }
-        // 2.84 : le menu protégé par code PIN.
-        .overlay {
-            if let cible = pinDemande {
-                PinPadView(
-                    titre: "Contrôle parental",
-                    sousTitre: "Entre le code PIN pour regarder « \(cible.name) ».",
-                    onComplete: { code in
-                        guard ParentalControl.shared.verify(code) else { return false }
-                        pinDemande = nil
-                        play(cible, bypassParental: true)
-                        return true
-                    },
-                    onAnnuler: { pinDemande = nil }
-                )
-                .id(cible.id)
-            }
         }
         // 2.84 : raccourci haizer://channel/101.
         .onOpenURL { url in gererURL(url) }
@@ -367,7 +370,10 @@ struct RootView: View {
         // ne circule que dans les favoris.
         favMode = fromFavorites && item.kind == .live
         // 2.84 : chaîne / contenu verrouillé -> code PIN avant toute requête.
-        if !bypassParental, ParentalControl.shared.isLocked(item) {
+        // hasPin en garde-fou : sans code enregistré, le fail-closed de
+        // verify() bloquerait tout le monde, donc on n'affiche jamais le
+        // PIN pad si aucun code n'existe.
+        if !bypassParental, ParentalControl.shared.hasPin, ParentalControl.shared.isLocked(item) {
             pinDemande = item
             return
         }

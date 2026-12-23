@@ -186,15 +186,11 @@ final class VLCEngine: NSObject, ObservableObject, VLCMediaPlayerDelegate {
         if let referer = headers["Referer"] {
             media.addOption(":http-referrer=\(referer)")
         }
-        // Direct : 450 ms de tampon réseau. Mesuré à 700 ms au départ ; la
-        // valeur basse de la plage utile (400-500) est retenue, et le compteur
-        // « mise(s) en tampon » du bandeau permet de revenir en arrière si le
-        // flux se coupe.
-        // Un film se met en tampon une fois : inutile de le retenir longtemps
-        // pour un direct, indispensable pour un MKV de plusieurs gigaoctets.
-        // Sur le direct, 1,5 s de tampon s'ajoutaient à CHAQUE zapping : c'est
-        // une des causes du « ça rame quand je change de chaîne ». 700 ms
-        // suffisent sur un flux continu, et l'image arrive deux fois plus vite.
+        // 2.55 : palier FIXE a 300 ms. Les commentaires anciens (450/700 ms)
+        // ne reflétaient plus la valeur retenue depuis 2.54 (300 ms au départ,
+        // plafond relevé au besoin puis gelé) : chaque zap paierait cette
+        // attente avant la première image, et c'est une des causes historiques
+        // du « ça rame quand je change de chaîne ».
         media.addOption(":network-caching=\(live ? Self.liveCaching : 1500)")
         media.addOption(":file-caching=1500")
         // 2.52 : reprise automatique de la connexion quand le direct coupe.
@@ -328,7 +324,7 @@ final class VLCEngine: NSObject, ObservableObject, VLCMediaPlayerDelegate {
                 self.isPlaying = true
                 if !self.started {
                     self.started = true
-                        Self.premierJeu = true
+                    Self.premierJeu = true
                     // Reprise de lecture : on se replace une fois la première
                     // image arrivée, sinon VLC ignore la position demandée.
                     if self.startAt > 3 {
@@ -372,7 +368,7 @@ final class VLCEngine: NSObject, ObservableObject {
     }
 
     static var premierJeu = false
-    static private(set) var liveCaching = 500
+    static private(set) var liveCaching = 300
     static private(set) var raison = "libVLC absent"
     static func noteBuffering() {}
 

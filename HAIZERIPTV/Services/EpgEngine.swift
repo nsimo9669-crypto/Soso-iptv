@@ -107,6 +107,7 @@ extension StalkerService {
     }
 
     private static func remplir(_ d: inout EpgDetail, _ prog: [EpgProgramme]) {
+        guard !prog.isEmpty { return }
         let maintenant = Date()
         if let index = prog.firstIndex(where: { $0.debut <= maintenant && maintenant < $0.fin }) {
             d.courant = prog[index].titre
@@ -169,12 +170,17 @@ extension StalkerService {
             let brutFin = ligne.string("stop_timestamp").isEmpty ? ligne.string("time_to") : ligne.string("stop_timestamp")
             var debut: Date? = nil
             var fin: Date? = nil
-            if let secondes = Double(brutDebut), secondes > 1_000_000_000 {
-                debut = Date(timeIntervalSince1970: secondes)
+            if let secondes = Double(brutDebut) {
+                // Horodatage Unix : si > 10e9, c'est en millisecondes, on divise.
+                var s = secondes
+                if s > 10_000_000_000 { s /= 1000 }
+                debut = Date(timeIntervalSince1970: s)
                 decalage = "unix"
             }
-            if let secondes = Double(brutFin), secondes > 1_000_000_000 {
-                fin = Date(timeIntervalSince1970: secondes)
+            if let secondes = Double(brutFin) {
+                var s = secondes
+                if s > 10_000_000_000 { s /= 1000 }
+                fin = Date(timeIntervalSince1970: s)
             }
             if debut == nil || fin == nil {
                 for modele in ["yyyy-MM-dd HH:mm:ss", "yyyy-MM-dd'T'HH:mm:ssZ", "dd.MM.yyyy HH:mm"] {

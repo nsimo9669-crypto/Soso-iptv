@@ -1,28 +1,14 @@
 {
   "images": [
     {
-      "filename": "App Icon - Home Screen - 800x480.png",
+      "filename": "Top Shelf Image.png",
       "idiom": "tv",
-      "scale": "1x",
-      "size": "800x480"
+      "scale": "1x"
     },
     {
-      "filename": "App Icon - Home Screen - 1600x960.png",
+      "filename": "Top Shelf Image@2x.png",
       "idiom": "tv",
-      "scale": "2x",
-      "size": "800x480"
-    },
-    {
-      "filename": "App Icon - App Store - 1280x768.png",
-      "idiom": "tv",
-      "scale": "1x",
-      "size": "1280x768"
-    },
-    {
-      "filename": "App Icon - App Store - 2560x1536.png",
-      "idiom": "tv",
-      "scale": "2x",
-      "size": "1280x768"
+      "scale": "2x"
     }
   ],
   "info": {

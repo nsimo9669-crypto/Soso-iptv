@@ -121,6 +121,9 @@ final class PagedCatalog: ObservableObject {
     private var running = 0
     private var stopped = false
     private var done: Set<Int> = []
+    /// Pages definitivement refusees par le portail (3 echecs) : le
+    /// prechargement passe a la suite au lieu de s'arreter sur cette page.
+    private var abandonnees: Set<Int> = []
     /// Nombre d'essais par page (2 maximum), pour ne pas laisser une page
     /// refusee par le portail en attente eternelle.
     private var attempts: [Int: Int] = [:]
@@ -270,7 +273,13 @@ final class PagedCatalog: ObservableObject {
                 let ok = self.apply(result, page: page, fromCache: false)
                 if !ok {
                     self.attempts[page, default: 0] += 1
-                    if (self.attempts[page] ?? 0) >= 3 { return }
+                    if (self.attempts[page] ?? 0) >= 3 {
+                        // Page refusee en definitif : on ne la retente plus, mais
+                        // le reste du catalogue continue a se precharger.
+                        // (Avant, un simple `return` arretait tout le prefond.)
+                        self.abandonnees.insert(page)
+                        continue
+                    }
                 }
                 // Une page à la fois, 300 ms d'écart : le zap reste prioritaire.
                 try? await Task.sleep(nanoseconds: 300_000_000)
@@ -283,8 +292,14 @@ final class PagedCatalog: ObservableObject {
         let maxPage = pageCount
         guard maxPage > 0 else { return nil }
         var page = 1
-        while page <= maxPage, done.contains(page) { page += 1 }
-        return page <= maxPage ? page : nil
+        while page <= maxPage {
+            // Une page « faite » (done) est acquise ; une page abandonnee
+            // (3 echecs) est sautee au lieu de bloquer tout le prechargement.
+            if done.contains(page) { page += 1; continue }
+            if abandonnees.contains(page) { page += 1; continue }
+            return page
+        }
+        return nil
     }
 
     /// Appelé par le focus de la grille. C'est l'index qui décide, pas un
@@ -421,7 +436,15 @@ final class PagedCatalog: ObservableObject {
         if result.total > 0 { total = result.total }
         if result.perPage > 0 { perPage = result.perPage }
         if perPage <= 0 { perPage = max(result.items.count, 1) }
-        if total < perPage { total = max(total, result.items.count) }
+        // Portail silencieux sur « total » : la derniere page recue peut
+        // contenir moins de lignes que le total reel. Sans ce redimensionnement
+        // les elements des pages suivantes etaient ignores par `where base +
+        // offset < next.count` alors que la page etait marquee « faite ».
+        if total == 0 {
+            total = base + result.items.count
+        } else if total < perPage {
+            total = max(total, result.items.count)
+        }
 
         var next = slots
         if next.count < total {
@@ -438,7 +461,10 @@ final class PagedCatalog: ObservableObject {
         loadedPages = done.count
         report(page: page, result: result, fromCache: fromCache, origin: origin)
         if !fromCache { writeCache(page) }
-        if !fromCache, search.isEmpty {
+        if !fromCache, search.isEmpty, page == 1 {
+            // Seule la page 1 est conservee en memoire : le cache est lu comme
+            // « page 1 » a la reouverture. Que n'importe quelle page (2, 3…)
+            // ecrive ici la remplacait a la reouverture.
             Self.keepMemory(Self.memoryKey(source.id, type, genreID), result)
         }
         // Les affiches de la page qui vient d'arriver sont préparées en
