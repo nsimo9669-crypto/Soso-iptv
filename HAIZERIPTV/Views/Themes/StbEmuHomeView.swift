@@ -9,10 +9,11 @@ import SwiftUI
 /// - la colonne est collée au-dessus de la tuile active ;
 /// - le curseur reste TOUJOURS dans la liste (les tuiles ne prennent pas le
 ///   focus) : haut/bas parcourt les catégories, et gauche/droite passe à la
-///   colonne voisine — chaque onglet a sa colonne, placée hors écran à
-///   gauche et à droite, donc le moteur de focus tvOS fait le déplacement
-///   nativement, même quand le curseur est sur une catégorie ; la colonne
-///   qui prend le focus vient au centre et le carrousel tourne ;
+///   colonne voisine — les 7 colonnes sont côte à côte dans une vue
+///   défilante de la largeur d'une colonne, donc le moteur de focus tvOS
+///   fait le déplacement nativement, même quand le curseur est sur une
+///   catégorie ; la colonne qui prend le focus vient au centre et le
+///   carrousel de tuiles tourne ;
 /// - horloge en haut à droite, version en bas à droite.
 struct StbEmuHomeView: View {
 
@@ -64,10 +65,6 @@ struct StbEmuHomeView: View {
     private let colW: CGFloat = 560
     private let colH: CGFloat = 604
     private let colTop: CGFloat = 100
-    /// Écart entre la colonne active et ses voisines : les voisines sont hors
-    /// écran mais restent focusables. C'est le moteur de focus tvOS qui, sur
-    /// gauche/droite, déplace le curseur d'une colonne à l'autre.
-    private let pasColonne: CGFloat = 1260
 
     @State private var actif: Int = 0
     @State private var now = Date()
@@ -232,14 +229,28 @@ struct StbEmuHomeView: View {
                     .frame(width: largeur, alignment: .trailing)
                     .offset(y: 16)
 
-                // Colonnes du contenu : celle de l'onglet actif au centre,
-                // celles des onglets voisins hors écran à gauche / à droite.
-                ZStack(alignment: .topLeading) {
-                    ForEach(colonnesVisibles, id: \.self) { idx in
-                        colonne(idx)
-                            .frame(width: colW, height: colH)
-                            .offset(x: (largeur - colW) / 2 + CGFloat(deltaColonne(idx)) * pasColonne,
-                                    y: colTop)
+                // Colonnes du contenu : les 7 colonnes sont côte à côte dans
+                // une vue défilante large d'UNE colonne. Seule celle de
+                // l'onglet actif est visible ; avec gauche/droite, le moteur
+                // de focus tvOS passe nativement à la colonne voisine (même
+                // mécanisme que la rangée de tuiles de l'accueil de base).
+                ScrollViewReader { proxy in
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 0) {
+                            ForEach(0..<onglets.count, id: \.self) { idx in
+                                colonne(idx)
+                                    .frame(width: colW, height: colH)
+                                    .id(idx)
+                            }
+                        }
+                        .scrollTargetLayout()
+                    }
+                    .frame(width: colW, height: colH)
+                    .scrollTargetBehavior(.viewAligned)
+                    .offset(x: (largeur - colW) / 2, y: colTop)
+                    .onChange(of: actif) { _, n in
+                        // Recale la colonne active exactement au centre.
+                        proxy.scrollTo(n, anchor: .center)
                     }
                 }
 
@@ -341,22 +352,7 @@ struct StbEmuHomeView: View {
 
     // MARK: - Colonnes du contenu
 
-    /// Colonnes rendues : l'active au centre, ses deux voisines (cycle) hors
-    /// écran. Le curseur peut donc passer de l'une à l'autre avec gauche/droite.
-    private var colonnesVisibles: [Int] {
-        let n = onglets.count
-        return [(actif - 1 + n) % n, actif, (actif + 1) % n]
-    }
-
-    /// Position d'une colonne par rapport à l'active : -1 à gauche, 0 au
-    /// centre, +1 à droite (en tenant compte du cycle).
-    private func deltaColonne(_ index: Int) -> Int {
-        let n = onglets.count
-        var d = index - actif
-        if d > n / 2 { d -= n }
-        if d < -(n / 2) { d += n }
-        return d
-    }
+    // MARK: - Colonne du contenu
 
     private func colonne(_ index: Int) -> some View {
         let items = lignes(pour: index)
