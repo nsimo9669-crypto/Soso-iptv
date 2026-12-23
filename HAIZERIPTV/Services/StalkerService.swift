@@ -454,7 +454,7 @@ struct StalkerService {
     /// une chaine « yyyy-MM-dd HH:mm:ss ».
     static func dateEpg(_ brut: String) -> Date? {
         guard !brut.isEmpty else { return nil }
-        if let secondes = Double(brut) {
+        if let secondes = Double(brut), secondes > 1_000_000_000 {
             // Horodatage Unix : si > 10e9, c'est en millisecondes, on divise.
             var s = secondes
             if s > 10_000_000_000 { s /= 1000 }
@@ -475,17 +475,18 @@ struct StalkerService {
     /// construction de JSON par interpolation de string (titre avec \/newlines
     /// casse le JSON et fait disparaître les programmes silencieusement).
     static func programme(from ligne: [String: Any]) -> EpgProgramme? {
-        guard let titre = ligne.string("name"), !titre.isEmpty else { return nil }
+        let titre = ligne.string("name")
+        guard !titre.isEmpty else { return nil }
         let brutDebut = ligne.string("start_timestamp").isEmpty ? ligne.string("time") : ligne.string("start_timestamp")
         let brutFin = ligne.string("stop_timestamp").isEmpty ? ligne.string("time_to") : ligne.string("stop_timestamp")
         var debut: Date? = nil
         var fin: Date? = nil
-        if let secondes = Double(brutDebut) {
+        if let secondes = Double(brutDebut), secondes > 1_000_000_000 {
             var s = secondes
             if s > 10_000_000_000 { s /= 1000 }
             debut = Date(timeIntervalSince1970: s)
         }
-        if let secondes = Double(brutFin) {
+        if let secondes = Double(brutFin), secondes > 1_000_000_000 {
             var s = secondes
             if s > 10_000_000_000 { s /= 1000 }
             fin = Date(timeIntervalSince1970: s)

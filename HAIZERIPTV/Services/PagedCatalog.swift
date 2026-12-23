@@ -440,6 +440,7 @@ final class PagedCatalog: ObservableObject {
         // contenir moins de lignes que le total reel. Sans ce redimensionnement
         // les elements des pages suivantes etaient ignores par `where base +
         // offset < next.count` alors que la page etait marquee « faite ».
+        let base = (page - 1) * perPage
         if total == 0 {
             total = base + result.items.count
         } else if total < perPage {
@@ -452,7 +453,6 @@ final class PagedCatalog: ObservableObject {
         } else if next.count > total {
             next.removeLast(next.count - total)
         }
-        let base = (page - 1) * perPage
         for (offset, item) in result.items.enumerated() where base + offset < next.count {
             next[base + offset] = item
         }

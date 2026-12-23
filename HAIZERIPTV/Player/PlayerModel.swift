@@ -624,27 +624,7 @@ final class PlayerModel: ObservableObject {
             reload()
             return
         }
-        // Si VLC est requis (ou que la chaîne actuelle a besoin de VLC), on
-        // rebascule vers le prochain candidat VLC, pas vers la prochaine
-        // adresse générée par streamVariants qui forcerait AVPlayer sur un
-        // format incompatible.
-        var startingIndex = activeIndex
-        if useVLC {
-            // On cherche le prochain candidat offrant des extensions compatibles
-            // avec libVLC : on teste avec la même logique que resolveStream
-            let vlcExtras = ["mkv", "avi", "divx", "flv", "wmv", "iso"]
-            for i in 1...candidates.count {
-                startingIndex = (activeIndex + i) % candidates.count
-                if let token = StreamAddress.firstURLToken(candidates[startingIndex]) {
-                    let ext = (token.split(separator: "?").first ?? "") as String
-                    let dot = ext.lastIndex(of: ".")
-                    if let dot, dot < ext.count - 1, vlcExtras.contains(ext[ext.index(after: dot)...].lowercased()) {
-                        break
-                    }
-                }
-            }
-        }
-        activeIndex = startingIndex
+        activeIndex = (activeIndex + 1) % candidates.count
         guard let url = URL(string: candidates[activeIndex]) else { return }
         lastEvent = "Nouvelle tentative \(activeIndex + 1)/\(candidates.count)"
         errorText = nil
@@ -731,32 +711,21 @@ final class PlayerModel: ObservableObject {
         // Deux essais suffisent ; ensuite on annonce clairement l'echec.
         let essaisMax = isLive ? 2 : candidates.count
 
-        // Si VLC est requis (ou que la variante courante a besoin de VLC), on
-        // saute directement vers le prochain compatible VLC au lieu
-        // d'essayer AVPlayer qui refusera le conteneur.
-        if useVLC || (activeIndex > 0 && StreamAddress.requiresVLC(candidates[activeIndex - 1])) {
-            for i in 1...candidates.count {
-                let idx = (activeIndex + i - 1) % candidates.count
-                if let token = StreamAddress.firstURLToken(candidates[idx]) {
-                    let ext = (token.split(separator: "?").first ?? "") as String
-                    let dot = ext.lastIndex(of: ".")
-                    if let dot, dot < ext.count - 1, ["mkv","avi","divx","flv","wmv","iso"].contains(ext[ext.index(after: dot)...].lowercased()) {
-                        activeIndex = idx
-                        lastEvent = "Essai \(activeIndex + 1)/\(candidates.count) · VLC"
-                        start(url: candidates[idx], resumeAt: position)
-                        return
-                    }
-                }
+        // On épuise d'abord les adresses connues, sans rien changer à l'écran.
+        if autoFailover, essaisMax > 1, activeIndex < min(essaisMax, candidates.count) - 1 {
+            activeIndex += 1
+            if let url = URL(string: candidates[activeIndex]) {
+                lastEvent = "Essai \(activeIndex + 1)/\(candidates.count)"
+                start(url: url, resumeAt: position)
+                return
             }
         }
-        lastEvent = "Essai \(activeIndex + 1)/\(candidates.count)"
-        start(url: candidates[activeIndex], resumeAt: position)
 
         if isLive {
             // En direct, l'utilisateur a demandé CETTE chaîne : on la relance
-            // tant qu'il ne change pas. Mais on ANNONCE desormais la raison
-            // tout de suite : avant, l'ecran restait noir et muet, et rien ne
-            // distinguait « serveur lent » de « chaine morte ».
+            // tant qu'il ne change pas. Mais on ANNONCE désormais la raison
+            // tout de suite : avant, l'écran restait noir et muet, et rien ne
+            // distinguait « serveur lent » de « chaîne morte ».
             errorText = readable
             lastEvent = "Aucune image — \(readable)"
             startChannelRetry(reason: readable)
@@ -772,18 +741,9 @@ final class PlayerModel: ObservableObject {
         lastEvent = "Erreur"
     }
 
-        readyWatchdog?.cancel()
-        stallWatchdog?.cancel()
-        isBuffering = false
-        isSwitching = false
-        isPlaying = false
-        errorText = readable
-        lastEvent = "Erreur"
-    }
-
     /// Affiche la chaîne demandée avec la raison de l'échec, puis retente la
     /// même chaîne toute les secondes jusqu'à ce qu'elle réponde ou que
-    /// l'utilisateur zipe.
+    /// l'utilisateur zappe.
     private func startChannelRetry(reason: String) {
         readyWatchdog?.cancel()
         stallWatchdog?.cancel()
@@ -947,15 +907,12 @@ final class PlayerModel: ObservableObject {
         isPlaying = activePlayer.rate > 0
     }
 
-    private var currentTokenAtObserveEnd: Int = 0
-
     private func observeEnd() {
         NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: nil, queue: .main) { [weak self] note in
             Task { @MainActor in
                 guard let self else { return }
                 guard let ended = note.object as? AVPlayerItem,
                       ended === self.activePlayer.currentItem else { return }
-                guard currentTokenAtObserveEnd == self.token else { return }
                 self.isPlaying = false
                 self.lastEvent = "Fin de lecture"
                 Diagnostics.shared.logPlayback(String(format: "EndReached %.0f s", self.position))
