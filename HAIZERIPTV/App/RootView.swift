@@ -6,7 +6,9 @@ enum Route: Hashable {
     case live
     case liveAt(String)
     case vod
+    case vodAt(String)
     case series
+    case seriesAt(String)
     case search
     case favorites
     case sources
@@ -280,11 +282,23 @@ struct RootView: View {
                     onPlay: { play($0) },
                     onOpen: { path.append(.vodDetail($0)) },
                     onSearch: { path.append(.search) })
+        case .vodAt(let category):
+            VodView(model: model, settings: settings, library: library,
+                    onPlay: { play($0) },
+                    onOpen: { path.append(.vodDetail($0)) },
+                    onSearch: { path.append(.search) },
+                    initialCategory: category)
         case .series:
             SeriesView(model: model, settings: settings, library: library,
                        onPlay: { play($0) },
                        onOpen: { path.append(.seriesDetail($0)) },
                        onSearch: { path.append(.search) })
+        case .seriesAt(let category):
+            SeriesView(model: model, settings: settings, library: library,
+                       onPlay: { play($0) },
+                       onOpen: { path.append(.seriesDetail($0)) },
+                       onSearch: { path.append(.search) },
+                       initialCategory: category)
         case .vodDetail(let item):
             VodDetailView(item: item, model: model, library: library) { play($0) }
         case .seriesDetail(let item):
