@@ -24,7 +24,7 @@ struct StbEmuHomeView: View {
     var onNavigate: (Route) -> Void
     var onPlay: (MediaItem) -> Void
 
-    private struct Ligne: Identifiable {
+    private struct Ligne: Identifiable, Equatable {
         let id: String
         let titre: String
         var route: Route? = nil
@@ -80,6 +80,7 @@ struct StbEmuHomeView: View {
     @State private var memoLignes: [Int: [Ligne]] = [:]
     @State private var memoCle: String = ""
     @State private var cadence = Cadence()
+    @State private var versionAffichee = ""
 
     /// Catégories du portail (Stalker) : elles ne sont pas dans AppModel,
     /// il faut les demander comme le fait l'écran VOD / Séries.
@@ -280,7 +281,9 @@ struct StbEmuHomeView: View {
         }
     }
 
-    @MainActor private var versionTexte: String {
+    /// Calculée une seule fois, à l'affichage : avant, elle relisait le
+    /// Bundle, les réglages et le thème à chaque appui sur la télécommande.
+    @MainActor private func calculerVersion() -> String {
         let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?"
         let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "?"
         let themeName = ThemeManager.shared.currentTheme.name
@@ -301,7 +304,7 @@ struct StbEmuHomeView: View {
                 let hauteur = geo.size.height
 
                 ZStack(alignment: .topLeading) {
-                    fond
+                    FondSTB().equatable()
 
                     // Horloge (haut droite)
                     HorlogeSTB()
@@ -324,7 +327,7 @@ struct StbEmuHomeView: View {
                         .offset(y: tileTop)
 
                     // Version (bas droite)
-                    Text(versionTexte)
+                    Text(versionAffichee)
                         .font(.system(size: 18, weight: .medium))
                         .foregroundColor(.white.opacity(0.7))
                         .padding(.trailing, 34)
@@ -341,6 +344,7 @@ struct StbEmuHomeView: View {
         .onAppear {
             rafraichirMemo()
             bornerSelection()
+            versionAffichee = calculerVersion()
             // Le panneau prend le focus tout de suite : les flèches lui
             // arrivent directement, sans dépendre du moteur de focus.
             DispatchQueue.main.async { focusPrincipal = true }
@@ -487,15 +491,30 @@ struct StbEmuHomeView: View {
     private func ligneView(_ ligne: Ligne, selectionne: Bool) -> some View {
         // Aucun bouton natif : c'est le panneau qui garde le focus, sinon les
         // flèches seraient avalées par le moteur de focus de tvOS.
+        // `equatable()` : quand la sélection bouge, seules les deux lignes
+        // concernées (l'ancienne et la nouvelle) sont redessinées.
         if ligne.route == nil {
-            contenuLigne(ligne, estFocus: false)
+            LigneSTB(ligne: ligne, estFocus: false)
+                .equatable()
                 .opacity(0.8)
         } else {
-            contenuLigne(ligne, estFocus: selectionne)
+            LigneSTB(ligne: ligne, estFocus: selectionne)
+                .equatable()
         }
     }
 
-    private func contenuLigne(_ ligne: Ligne, estFocus: Bool) -> some View {
+    /// Une ligne de la colonne. Vue séparée et Equatable : SwiftUI ne
+    /// redessine pas les lignes dont l'état n'a pas changé.
+    private struct LigneSTB: View, Equatable {
+
+        let ligne: Ligne
+        let estFocus: Bool
+
+        var body: some View {
+            contenu
+        }
+
+        private var contenu: some View {
         HStack(spacing: 10) {
             Image(systemName: ligne.icone)
                 .font(.system(size: 20, weight: .bold))
@@ -529,11 +548,21 @@ struct StbEmuHomeView: View {
                 .stroke(estFocus ? Color(hex: 0x67E8F9) : Color(hex: 0x96BEF5).opacity(0.30),
                         lineWidth: estFocus ? 2 : 1)
         )
+        }
     }
 
-    // MARK: - Fond
+}
 
-    private var fond: some View {
+/// Fond de l'accueil STBEmu. Vue séparée et Equatable qui se déclare toujours
+/// égale à elle-même : SwiftUI ne la reconstruit jamais quand on se déplace
+/// dans la liste. Le rendu en texture (`drawingGroup`) a été retiré : sur
+/// tvOS il recréait la texture à chaque image, ce qui coûtait plus cher que
+/// les trois dégradés eux-mêmes.
+private struct FondSTB: View, Equatable {
+
+    static func == (a: FondSTB, b: FondSTB) -> Bool { true }
+
+    var body: some View {
         ZStack {
             LinearGradient(colors: [Color(hex: 0x1C55C8), Color(hex: 0x0B2364)], startPoint: .top, endPoint: .bottom)
             RadialGradient(colors: [Color(hex: 0x2E7BE8).opacity(0.55), Color.clear],
@@ -541,9 +570,6 @@ struct StbEmuHomeView: View {
             RadialGradient(colors: [Color(hex: 0x051538).opacity(0.55), Color.clear],
                            center: .init(x: 0.5, y: 1.0), startRadius: 40, endRadius: 1000)
         }
-        // Rendu une fois pour toutes en texture : les trois dégradés ne sont
-        // plus recalculés à chaque appui sur la télécommande.
-        .drawingGroup()
         .ignoresSafeArea()
     }
 }

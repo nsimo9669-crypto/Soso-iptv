@@ -267,6 +267,16 @@ struct SearchView: View {
         }
         if premier.failed { return ResultatPortail(items: [], failed: true) }
         var items = premier.items
+        var viaGenres = false
+        // La requête directe ci-dessus part sans genre : beaucoup de panneaux
+        // Stalker refusent `get_ordered_list` dans ce cas et rendent une liste
+        // vide, même avec `search=`. On interroge alors chaque genre du
+        // portail avec le terme, exactement comme l'onglet VOD quand il ouvre
+        // une catégorie (genre réel + `search=`).
+        if items.isEmpty {
+            items = await Self.chercherParGenres(service: service, type: type, query: query)
+            viaGenres = !items.isEmpty
+        }
         // Repli Stalker : certains portails ignorent `search=` et renvoient une liste vide.
         // On parcourt alors les 3 premieres pages du catalogue et on filtre localement sur le nom.
         if items.isEmpty {
@@ -286,7 +296,7 @@ struct SearchView: View {
             items = trouve
         }
         let perPage = premier.perPage > 0 ? premier.perPage : items.count
-        if perPage > 0, premier.total > items.count, items.count >= perPage {
+        if perPage > 0, premier.total > items.count, items.count >= perPage, !viaGenres {
             let suite = await service.page(type: type, genre: "*", page: 2, genreName: "",
                                            search: query, forceNumber: premier.sortby == "number")
             var vus = Set(items.map { $0.id })
@@ -295,6 +305,53 @@ struct SearchView: View {
             }
         }
         return ResultatPortail(items: Array(items.prefix(40)), failed: false)
+    }
+
+    /// Interroge le portail genre par genre, avec le terme de recherche.
+    /// C'est la requête que l'onglet VOD utilise (genre réel + `search=`) :
+    /// elle passe sur les panneaux qui ignorent la recherche sans genre.
+    /// Quelques requêtes en parallèle, et on s'arrête dès qu'on a de quoi
+    /// remplir la grille.
+    nonisolated private static func chercherParGenres(service: StalkerService, type: String,
+                                                      query: String, limite: Int = 40) async -> [MediaItem] {
+        let genres = await service.genreList(type: type)
+        guard !genres.isEmpty else { return [] }
+        let aiguille = query.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
+        var trouve: [MediaItem] = []
+        var vus = Set<String>()
+        var index = 0
+        var echecs = 0
+        let largeur = 6
+        while index < genres.count, trouve.count < limite, echecs < 4 {
+            if Task.isCancelled { return trouve }
+            let fin = min(index + largeur, genres.count)
+            let lot = Array(genres[index..<fin])
+            index = fin
+            let reponses = await withTaskGroup(of: (echec: Bool, items: [MediaItem]).self) { groupe in
+                for genre in lot {
+                    groupe.addTask {
+                        let r = await service.page(type: type, genre: genre.id, page: 1,
+                                                   genreName: genre.name, search: query,
+                                                   forceNumber: false, allowFallback: false)
+                        return (r.failed, r.items)
+                    }
+                }
+                var tout: [(echec: Bool, items: [MediaItem])] = []
+                for await reponse in groupe { tout.append(reponse) }
+                return tout
+            }
+            for reponse in reponses {
+                if reponse.echec { echecs += 1; continue }
+                for item in reponse.items {
+                    let nom = item.name.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
+                    guard nom.contains(aiguille) else { continue }
+                    if vus.insert(item.id).inserted { trouve.append(item) }
+                    if trouve.count >= limite { break }
+                }
+                if trouve.count >= limite { break }
+            }
+        }
+        return trouve
     }
 
     /// Priorité : nom qui COMMENCE par la recherche, puis nom qui la
