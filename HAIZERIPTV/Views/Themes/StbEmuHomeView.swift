@@ -1,12 +1,15 @@
 import SwiftUI
 
 /// Accueil du thème STBEmu (design des photos) :
-/// - barre d'onglets TOUT EN HAUT, défilante : l'onglet sélectionné reste
-///   centré sous le curseur ; gauche/droite change d'onglet immédiatement ;
+/// - barre d'onglets TOUT EN HAUT, défilante : l'onglet actif reste centré
+///   sous le curseur ; gauche/droite change d'onglet immédiatement ;
 /// - une grande colonne en verre bleu, collée SOUS l'onglet actif (même
-///   largeur, toute la hauteur disponible), avec le contenu de cet onglet ;
-/// - haut/bas navigue dans la colonne ; remonter au premier élément ramène
-///   sur la barre d'onglets (sections de focus séparées) ;
+///   largeur, toute la hauteur disponible), avec TOUT le contenu de cet
+///   onglet (toutes les catégories live, VOD, séries…) ;
+/// - quand le curseur est DANS la colonne, gauche/droite passe directement
+///   à l'onglet voisin (la colonne change, l'onglet se recentre), sans
+///   remonter sur la barre ; haut/bas parcourt la colonne, et remonter
+///   au-dessus du premier élément rend la main à la barre d'onglets ;
 /// - horloge en haut à droite, version en bas à droite.
 struct StbEmuHomeView: View {
 
@@ -20,7 +23,7 @@ struct StbEmuHomeView: View {
     private struct Ligne: Identifiable {
         let id: String
         let titre: String
-        let route: Route
+        var route: Route? = nil
         var icone: String = "tv"
         var etoile: Bool = true
     }
@@ -30,7 +33,7 @@ struct StbEmuHomeView: View {
         let icone: String
     }
 
-    /// Tous les onglets de base de l'application, dans l'ordre de l'accueil.
+    /// Tous les onglets de base de l'application.
     private let onglets: [Onglet] = [
         Onglet(titre: "LIVE TV", icone: "tv"),
         Onglet(titre: "VOD", icone: "film"),
@@ -43,46 +46,75 @@ struct StbEmuHomeView: View {
 
     // MARK: - Géométrie (écran Apple TV 1920 x 1080)
 
-    private let tabW: CGFloat = 360
-    private let tabH: CGFloat = 62
+    private let tabW: CGFloat = 420
+    private let tabH: CGFloat = 66
     private let tabGap: CGFloat = 14
-    private let tabTop: CGFloat = 58
+    private let tabTop: CGFloat = 56
 
     @State private var actif: Int = 0
     @State private var now = Date()
     @FocusState private var focusTab: Int?
     @FocusState private var focusLigne: String?
 
+    /// Catégories du portail (Stalker) : elles ne sont pas dans AppModel,
+    /// il faut les demander comme le fait l'écran VOD / Séries.
+    @StateObject private var genresVod = GenreStore()
+    @StateObject private var genresSeries = GenreStore()
+
     private let clock = Timer.publish(every: 20, on: .main, in: .common).autoconnect()
+
+    private var sourceStalker: SourceConfig? {
+        guard let s = settings.activeSource, s.kind == .stalker else { return nil }
+        return s
+    }
+
+    // MARK: - Catégories d'un onglet
+
+    private func nomsCategories(kind: ContentKind) -> [String] {
+        if sourceStalker != nil {
+            let store = kind == .vod ? genresVod : genresSeries
+            return store.genres.map { $0.name }
+                .filter { !library.data.hiddenCategories.contains($0) }
+        }
+        return library.ordered(model.categories(kind: kind,
+                                                hidden: library.data.hiddenCategories,
+                                                sort: settings.settings.sortMode,
+                                                radio: .all))
+            .map { $0.name }
+    }
+
+    private func categoriesEnCours(kind: ContentKind) -> Bool {
+        guard sourceStalker != nil else { return false }
+        let store = kind == .vod ? genresVod : genresSeries
+        return !store.ready
+    }
 
     // MARK: - Contenu de la colonne, onglet par onglet
 
     private func lignes(pour index: Int) -> [Ligne] {
         switch index {
         case 0: // LIVE TV
-            let cats = library.ordered(model.categories(kind: .live,
-                                                         hidden: library.data.hiddenCategories,
-                                                         sort: settings.settings.sortMode,
-                                                         radio: .all))
+            let cats = nomsCategories(kind: .live)
             var l: [Ligne] = [
                 Ligne(id: "l-fav", titre: "FAVORITE", route: .favorites, icone: "star.fill"),
                 Ligne(id: "l-all", titre: "ALL", route: .liveAt(""), icone: "tv")
             ]
-            for c in cats {
-                l.append(Ligne(id: "l-\(c.name)", titre: c.name, route: .liveAt(c.name), icone: "tv"))
+            for (i, nom) in cats.enumerated() {
+                l.append(Ligne(id: "l-\(i)-\(nom)", titre: nom, route: .liveAt(nom), icone: "tv"))
             }
             return l
 
         case 1: // VOD
-            let cats = library.ordered(model.categories(kind: .vod,
-                                                         hidden: library.data.hiddenCategories,
-                                                         sort: settings.settings.sortMode,
-                                                         radio: .all))
             var l: [Ligne] = [
                 Ligne(id: "v-all", titre: "TOUS LES FILMS", route: .vod, icone: "film", etoile: false)
             ]
-            for c in cats {
-                l.append(Ligne(id: "v-\(c.name)", titre: c.name, route: .vodAt(c.name),
+            let cats = nomsCategories(kind: .vod)
+            if cats.isEmpty && categoriesEnCours(kind: .vod) {
+                l.append(Ligne(id: "v-load", titre: "CHARGEMENT DES CATÉGORIES…",
+                               icone: "arrow.triangle.2.circlepath", etoile: false))
+            }
+            for (i, nom) in cats.enumerated() {
+                l.append(Ligne(id: "v-\(i)-\(nom)", titre: nom, route: .vodAt(nom),
                                icone: "folder.fill", etoile: false))
             }
             l.append(Ligne(id: "v-search", titre: "RECHERCHER UN FILM", route: .search,
@@ -90,16 +122,17 @@ struct StbEmuHomeView: View {
             return l
 
         case 2: // SÉRIES
-            let cats = library.ordered(model.categories(kind: .series,
-                                                         hidden: library.data.hiddenCategories,
-                                                         sort: settings.settings.sortMode,
-                                                         radio: .all))
             var l: [Ligne] = [
                 Ligne(id: "s-all", titre: "TOUTES LES SÉRIES", route: .series,
                       icone: "play.rectangle", etoile: false)
             ]
-            for c in cats {
-                l.append(Ligne(id: "s-\(c.name)", titre: c.name, route: .seriesAt(c.name),
+            let cats = nomsCategories(kind: .series)
+            if cats.isEmpty && categoriesEnCours(kind: .series) {
+                l.append(Ligne(id: "s-load", titre: "CHARGEMENT DES CATÉGORIES…",
+                               icone: "arrow.triangle.2.circlepath", etoile: false))
+            }
+            for (i, nom) in cats.enumerated() {
+                l.append(Ligne(id: "s-\(i)-\(nom)", titre: nom, route: .seriesAt(nom),
                                icone: "folder.fill", etoile: false))
             }
             l.append(Ligne(id: "s-search", titre: "RECHERCHER UNE SÉRIE", route: .search,
@@ -175,12 +208,12 @@ struct StbEmuHomeView: View {
                     .frame(width: largeur, alignment: .trailing)
                     .offset(y: 18)
 
-                // Barre d'onglets défilante, tout en haut, centrée sur l'onglet actif
+                // Barre d'onglets défilante, centrée sur l'onglet actif
                 barreOnglets(largeur: largeur)
                     .offset(y: tabTop)
 
-                // Colonne du contenu, collée sous l'onglet actif (l'onglet actif
-                // est centré, la colonne l'est donc aussi) et toute la hauteur.
+                // Colonne du contenu, collée sous l'onglet actif (centré) et
+                // sur toute la hauteur de l'écran.
                 colonne
                     .frame(width: colW, height: colH)
                     .offset(x: (largeur - colW) / 2, y: colTop)
@@ -200,8 +233,15 @@ struct StbEmuHomeView: View {
             // Filet de sécurité : si le focus par défaut n'a pas pris (retour
             // d'un écran), on pose le curseur sur l'onglet actif.
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
-                if focusTab == nil { focusTab = actif }
+                if focusTab == nil && focusLigne == nil { focusTab = actif }
             }
+        }
+        .task(id: settings.activeSource?.id) {
+            // Catégories VOD et séries du portail Stalker : sans cela la
+            // colonne n'affichait que « Tous les films / Toutes les séries ».
+            guard let src = sourceStalker else { return }
+            await genresVod.load(source: src, kind: .vod)
+            await genresSeries.load(source: src, kind: .series)
         }
     }
 
@@ -224,9 +264,10 @@ struct StbEmuHomeView: View {
             .frame(width: largeur, height: tabH + 20)
             .focusSection()
             .onChange(of: focusTab) { _, nouveau in
-                guard let n = nouveau, n != actif else { return }
-                actif = n
-                focusLigne = nil
+                guard let n = nouveau else { return }
+                if n != actif { actif = n }
+            }
+            .onChange(of: actif) { _, n in
                 withAnimation(.easeInOut(duration: 0.22)) {
                     proxy.scrollTo(n, anchor: .center)
                 }
@@ -242,9 +283,9 @@ struct StbEmuHomeView: View {
         } label: {
             HStack(spacing: 10) {
                 Image(systemName: onglet.icone)
-                    .font(.system(size: 21, weight: .bold))
+                    .font(.system(size: 22, weight: .bold))
                 Text(onglet.titre)
-                    .font(.system(size: 26, weight: .heavy, design: .rounded))
+                    .font(.system(size: 28, weight: .heavy, design: .rounded))
                     .kerning(0.6)
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
@@ -283,6 +324,14 @@ struct StbEmuHomeView: View {
         }
         .id(actif)
         .focusSection()
+        // Curseur dans la liste : gauche/droite passe à l'onglet voisin.
+        .onMoveCommand { direction in
+            switch direction {
+            case .left: basculerColonne(-1)
+            case .right: basculerColonne(1)
+            default: break
+            }
+        }
         .background(
             RoundedRectangle(cornerRadius: 16)
                 .fill(LinearGradient(colors: [Color(hex: 0x12306E).opacity(0.96), Color(hex: 0x0B1C46).opacity(0.96)],
@@ -291,39 +340,63 @@ struct StbEmuHomeView: View {
         .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color(hex: 0x82B9FF).opacity(0.45), lineWidth: 1))
     }
 
+    /// Change d'onglet depuis la colonne (gauche/droite) et garde le curseur
+    /// dans la nouvelle colonne, sur son premier élément.
+    private func basculerColonne(_ delta: Int) {
+        let cible = actif + delta
+        guard onglets.indices.contains(cible) else { return }
+        actif = cible
+        let premiere = lignes(pour: cible).first(where: { $0.route != nil })?.id
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.09) {
+            if let premiere { focusLigne = premiere }
+        }
+    }
+
+    @ViewBuilder
     private func ligneView(_ ligne: Ligne) -> some View {
         let estFocus = focusLigne == ligne.id
-        return Button(action: { onNavigate(ligne.route) }) {
-            HStack(spacing: 12) {
-                Image(systemName: ligne.icone)
-                    .font(.system(size: 20, weight: .bold))
-                    .foregroundColor(estFocus ? Color(hex: 0x061E54) : Color(hex: 0x67E8F9))
-                    .frame(width: 26)
-                Text(ligne.titre)
-                    .font(.system(size: 25, weight: .semibold))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.65)
-                Spacer(minLength: 0)
+        if let route = ligne.route {
+            Button(action: { onNavigate(route) }) {
+                contenuLigne(ligne, estFocus: estFocus)
+            }
+            .buttonStyle(.plain)
+            .focused($focusLigne, equals: ligne.id)
+        } else {
+            contenuLigne(ligne, estFocus: false)
+                .opacity(0.75)
+        }
+    }
+
+    private func contenuLigne(_ ligne: Ligne, estFocus: Bool) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: ligne.icone)
+                .font(.system(size: 21, weight: .bold))
+                .foregroundColor(estFocus ? Color(hex: 0x061E54) : Color(hex: 0x67E8F9))
+                .frame(width: 26)
+            Text(ligne.titre)
+                .font(.system(size: 27, weight: .semibold))
+                .lineLimit(1)
+                .minimumScaleFactor(0.6)
+            Spacer(minLength: 0)
+            if ligne.route != nil {
                 Image(systemName: ligne.etoile ? (estFocus ? "star.fill" : "star") : "chevron.right")
-                    .font(.system(size: 18, weight: .semibold))
+                    .font(.system(size: 19, weight: .semibold))
                     .foregroundColor(estFocus ? Color(hex: 0x061E54) : .white.opacity(0.85))
             }
-            .padding(.horizontal, 16)
-            .frame(height: 62)
-            .foregroundColor(estFocus ? Color(hex: 0x061E54) : .white)
-            .background(
-                RoundedRectangle(cornerRadius: 10)
-                    .fill(estFocus ? Color.white : Color(hex: 0x2A63C8).opacity(0.55))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 10)
-                    .stroke(estFocus ? Color(hex: 0x67E8F9) : Color(hex: 0x96BEF5).opacity(0.22),
-                            lineWidth: estFocus ? 2 : 1)
-            )
-            .animation(.easeOut(duration: 0.10), value: estFocus)
         }
-        .buttonStyle(.plain)
-        .focused($focusLigne, equals: ligne.id)
+        .padding(.horizontal, 16)
+        .frame(height: 68)
+        .foregroundColor(estFocus ? Color(hex: 0x061E54) : .white)
+        .background(
+            RoundedRectangle(cornerRadius: 10)
+                .fill(estFocus ? Color.white : Color(hex: 0x2A63C8).opacity(0.55))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 10)
+                .stroke(estFocus ? Color(hex: 0x67E8F9) : Color(hex: 0x96BEF5).opacity(0.22),
+                        lineWidth: estFocus ? 2 : 1)
+        )
+        .animation(.easeOut(duration: 0.10), value: estFocus)
     }
 
     // MARK: - Fond
