@@ -84,6 +84,7 @@ struct StbEmuHomeView: View {
     /// principale du manque de fluidité de cet accueil.
     @State private var memoLignes: [Int: [Ligne]] = [:]
     @State private var memoCle: String = ""
+    @State private var cadence = Cadence()
 
     /// Catégories du portail (Stalker) : elles ne sont pas dans AppModel,
     /// il faut les demander comme le fait l'écran VOD / Séries.
@@ -98,7 +99,11 @@ struct StbEmuHomeView: View {
     // MARK: - Catégories
 
     private func nomsCategories(kind: ContentKind) -> [String] {
-        if sourceStalker != nil {
+        // Seuls le VOD et les séries ont leur propre liste de genres sur un
+        // portail Stalker. Pour le DIRECT, les genres viennent des chaînes
+        // elles-mêmes (AppModel) : avant, l'onglet TV affichait la liste des
+        // séries, donc un contenu qui n'avait rien à voir avec l'onglet.
+        if sourceStalker != nil, kind != .live {
             let store = kind == .vod ? genresVod : genresSeries
             return store.genres.map { $0.name }
                 .filter { !library.data.hiddenCategories.contains($0) }
@@ -106,7 +111,7 @@ struct StbEmuHomeView: View {
         return library.ordered(model.categories(kind: kind,
                                                 hidden: library.data.hiddenCategories,
                                                 sort: settings.settings.sortMode,
-                                                radio: .all))
+                                                radio: settings.settings.tvRadio))
             .map { $0.name }
     }
 
@@ -134,6 +139,7 @@ struct StbEmuHomeView: View {
             parties.append("-")
         }
         parties.append(settings.settings.sortMode.rawValue)
+        parties.append(settings.settings.tvRadio.rawValue)
         parties.append(String(library.data.hiddenCategories.count))
         parties.append(library.data.hiddenCategories.joined(separator: ","))
         parties.append(String(library.data.categoryOrder.count))
@@ -310,7 +316,6 @@ struct StbEmuHomeView: View {
                 colonne
                     .frame(width: colW, height: colH)
                     .offset(x: (largeur - colW) / 2, y: colTop)
-                    .animation(.easeOut(duration: 0.05), value: actif)
 
                 // Carrousel de tuiles, en bas
                 tuiles(largeur: largeur)
@@ -352,6 +357,9 @@ struct StbEmuHomeView: View {
             rafraichirMemo()
             bornerSelection()
         }
+        // On quitte l'accueil : le moteur du clic rend la sortie audio au
+        // lecteur vidéo.
+        .onDisappear { ClickNavigateur.shared.arreter() }
     }
 
     // MARK: - Carrousel de tuiles (bas)
@@ -376,7 +384,7 @@ struct StbEmuHomeView: View {
             }
         }
         .frame(width: largeur, height: tileH)
-        .animation(.easeInOut(duration: 0.18), value: actif)
+        .animation(.easeOut(duration: 0.12), value: actif)
     }
 
     /// Tuile d'illustration : elle ne prend JAMAIS le focus (le curseur reste
@@ -448,7 +456,6 @@ struct StbEmuHomeView: View {
         }
         .clipShape(RoundedRectangle(cornerRadius: 16))
         .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color(hex: 0x82B9FF).opacity(0.35), lineWidth: 1))
-        .animation(.easeOut(duration: 0.05), value: selection)
     }
 
     // MARK: - Télécommande
@@ -458,19 +465,43 @@ struct StbEmuHomeView: View {
     /// font tourner le carrousel sur 360° (après RÉGLAGES on revient sur TV,
     /// et après TV on retombe sur RÉGLAGES dans l'autre sens).
     private func deplacer(_ direction: MoveCommandDirection) {
+        ClickNavigateur.shared.clic()
         switch direction {
         case .up:
             guard selection > 0 else { return }
-            selection -= 1
+            selection = max(0, selection - cadence.pas(direction))
         case .down:
-            guard selection < lignesActives.count - 1 else { return }
-            selection += 1
+            let total = lignesActives.count
+            guard selection < total - 1 else { return }
+            selection = min(total - 1, selection + cadence.pas(direction))
         case .left:
             changerOnglet(pas: -1)
         case .right:
             changerOnglet(pas: 1)
         @unknown default:
             return
+        }
+    }
+
+    /// Accélération quand la touche est maintenue : le premier appui avance
+    /// d'une ligne, puis deux, puis trois. Un appui isolé reste toujours
+    /// d'une seule ligne.
+    private final class Cadence {
+        private var direction: MoveCommandDirection = .up
+        private var date = Date.distantPast
+        private var pasCourant = 1
+
+        func pas(_ nouvelle: MoveCommandDirection) -> Int {
+            let maintenant = Date()
+            let ecart = maintenant.timeIntervalSince(date)
+            if nouvelle == direction, ecart < 0.18 {
+                pasCourant = min(pasCourant + 1, 3)
+            } else {
+                pasCourant = 1
+            }
+            direction = nouvelle
+            date = maintenant
+            return pasCourant
         }
     }
 
@@ -487,6 +518,7 @@ struct StbEmuHomeView: View {
         let items = lignesActives
         guard items.indices.contains(selection) else { return }
         guard let route = items[selection].route else { return }
+        ClickNavigateur.shared.clic()
         onNavigate(route)
     }
 
@@ -545,7 +577,6 @@ struct StbEmuHomeView: View {
                 .stroke(estFocus ? Color(hex: 0x67E8F9) : Color(hex: 0x96BEF5).opacity(0.30),
                         lineWidth: estFocus ? 2 : 1)
         )
-        .animation(.easeOut(duration: 0.10), value: estFocus)
     }
 
     // MARK: - Fond
@@ -558,6 +589,9 @@ struct StbEmuHomeView: View {
             RadialGradient(colors: [Color(hex: 0x051538).opacity(0.55), Color.clear],
                            center: .init(x: 0.5, y: 1.0), startRadius: 40, endRadius: 1000)
         }
+        // Rendu une fois pour toutes en texture : les trois dégradés ne sont
+        // plus recalculés à chaque appui sur la télécommande.
+        .drawingGroup()
         .ignoresSafeArea()
     }
 }
