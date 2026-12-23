@@ -261,7 +261,11 @@ struct StbEmuHomeView: View {
     /// Horloge isolée dans sa propre vue : sinon le rafraîchissement toutes
     /// les 20 s reconstruisait toute la page d'accueil. Le formateur est créé
     /// une seule fois, au lieu d'un `DateFormatter` par rendu.
-    private struct HorlogeSTB: View {
+    private struct HorlogeSTB: View, Equatable {
+
+        /// Toujours « égale » : l'horloge ne dépend d'aucune donnée du parent,
+        /// elle ne se redessine donc jamais quand on navigue.
+        static func == (a: HorlogeSTB, b: HorlogeSTB) -> Bool { true }
 
         @State private var maintenant = Date()
 
@@ -307,7 +311,7 @@ struct StbEmuHomeView: View {
                     FondSTB().equatable()
 
                     // Horloge (haut droite)
-                    HorlogeSTB()
+                    HorlogeSTB().equatable()
                         .padding(.trailing, 46)
                         .frame(width: largeur, alignment: .trailing)
                         .offset(y: 16)

@@ -846,10 +846,14 @@ struct LiveTVView: View {
         }
     }
 
-    private func clock(_ date: Date) -> String {
+    private static let formateurHeure: DateFormatter = {
         let formatter = DateFormatter()
         formatter.dateFormat = "HH:mm"
-        return formatter.string(from: date)
+        return formatter
+    }()
+
+    private func clock(_ date: Date) -> String {
+        Self.formateurHeure.string(from: date)
     }
 
     // MARK: Superposition flux

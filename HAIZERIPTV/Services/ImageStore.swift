@@ -13,6 +13,11 @@ final class ImageStore {
 
     private init() {
         cache.countLimit = 600
+        // Plafond mémoire : 160 Mo d'affiches décodées, quel que soit le
+        // nombre d'images. Sans lui, 600 affiches retenues pouvaient peser
+        // plusieurs centaines de mégaoctets et mettre l'Apple TV sous
+        // pression (donc des à-coups).
+        cache.totalCostLimit = 160 * 1024 * 1024
         let config = URLSessionConfiguration.default
         config.timeoutIntervalForRequest = 15
         config.requestCachePolicy = .returnCacheDataElseLoad
@@ -57,12 +62,40 @@ final class ImageStore {
         }
     }
 
+    /// Poids réel d'une image décodée, en octets (4 octets par pixel).
+    private static func cout(_ image: UIImage) -> Int {
+        let largeur = image.size.width * image.scale
+        let hauteur = image.size.height * image.scale
+        return Int(max(1, largeur * hauteur * 4))
+    }
+
+    /// Prépare en douceur les affiches d'une page qui vient d'arriver : quand
+    /// le curseur y descend, l'image est déjà en mémoire et s'affiche
+    /// instantanément, au lieu de laisser une case vide le temps du réseau.
+    /// Priorité basse : ce travail ne passe jamais devant ce que l'utilisateur
+    /// regarde.
+    func prefetch(_ urls: [String]) {
+        var cibles: [String] = []
+        var vus = Set<String>()
+        for url in urls where !url.isEmpty && cached(url) == nil {
+            if vus.insert(url).inserted { cibles.append(url) }
+        }
+        guard !cibles.isEmpty else { return }
+        Task.detached(priority: .utility) { [weak self] in
+            guard let self else { return }
+            for url in cibles {
+                if Task.isCancelled { break }
+                _ = await self.image(url)
+            }
+        }
+    }
+
     func image(_ url: String) async -> UIImage? {
         guard !url.isEmpty else { return nil }
         if let hit = cached(url) { return hit }
         if let fichier = Self.diskURL(url), let data = try? Data(contentsOf: fichier),
            let disque = UIImage(data: data) {
-            cache.setObject(disque, forKey: url as NSString)
+            cache.setObject(disque, forKey: url as NSString, cost: Self.cout(disque))
             return disque
         }
         guard let link = URL(string: url) else { return nil }
@@ -84,7 +117,7 @@ final class ImageStore {
             // écran 4K elles etaient floues : on les redessine en haute
             // interpolation avant de les mettre en cache, une seule fois.
             let haute = Self.agrandir(image)
-            cache.setObject(haute, forKey: url as NSString)
+            cache.setObject(haute, forKey: url as NSString, cost: Self.cout(haute))
             if let fichier = Self.diskURL(url) { try? data.write(to: fichier, options: .atomic) }
             return haute
         } catch {

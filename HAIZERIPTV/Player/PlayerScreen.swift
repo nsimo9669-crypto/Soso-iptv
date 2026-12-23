@@ -926,17 +926,27 @@ struct PlayerScreen: View {
         model.bufferAhead > 1 ? "tampon \(Int(model.bufferAhead)) s" : nil
     }
 
-    private func clockText(_ date: Date) -> String {
+    /// Formateurs partagés : l'OSD se redessine chaque seconde, en créer un
+    /// à chaque fois coûtait cher pour rien.
+    private static let formateurHeure: DateFormatter = {
         let formatter = DateFormatter()
         formatter.dateFormat = "HH:mm"
-        return formatter.string(from: date)
-    }
+        return formatter
+    }()
 
-    private func dayText(_ date: Date) -> String {
+    private static let formateurJour: DateFormatter = {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "fr_FR")
         formatter.dateFormat = "EEEE d MMMM"
-        return formatter.string(from: date).capitalized
+        return formatter
+    }()
+
+    private func clockText(_ date: Date) -> String {
+        Self.formateurHeure.string(from: date)
+    }
+
+    private func dayText(_ date: Date) -> String {
+        Self.formateurJour.string(from: date).capitalized
     }
 
     private func hint(_ keys: String, _ label: String) -> some View {

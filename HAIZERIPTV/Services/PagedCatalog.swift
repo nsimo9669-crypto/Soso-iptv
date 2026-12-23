@@ -441,6 +441,12 @@ final class PagedCatalog: ObservableObject {
         if !fromCache, search.isEmpty {
             Self.keepMemory(Self.memoryKey(source.id, type, genreID), result)
         }
+        // Les affiches de la page qui vient d'arriver sont préparées en
+        // arrière-plan (priorité basse) : le défilement dans la grille ne
+        // laisse plus de cases grises le temps du téléchargement.
+        if !result.items.isEmpty {
+            ImageStore.shared.prefetch(result.items.map { $0.logo })
+        }
         return true
     }
 

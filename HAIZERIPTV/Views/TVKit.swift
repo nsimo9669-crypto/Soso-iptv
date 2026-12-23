@@ -246,9 +246,15 @@ struct TVClock: View {
             }
     }
 
-    private var text: String {
+    /// Formateur créé une seule fois (un `DateFormatter` par rendu coûte
+    /// cher sur tvOS, et cette horloge se redessine toutes les 30 s).
+    private static let formateur: DateFormatter = {
         let formatter = DateFormatter()
         formatter.dateFormat = "HH:mm"
-        return formatter.string(from: now)
+        return formatter
+    }()
+
+    private var text: String {
+        Self.formateur.string(from: now)
     }
 }
