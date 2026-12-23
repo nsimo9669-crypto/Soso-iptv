@@ -67,15 +67,19 @@ struct StbEmuHomeView: View {
     private let colTop: CGFloat = 100
 
     @State private var actif: Int = 0
-    @State private var now = Date()
     @FocusState private var focusLigne: String?
+
+    /// Cache du contenu des sept colonnes. Sans lui, chaque déplacement du
+    /// curseur reconstruisait les sept listes complètes (plusieurs centaines
+    /// de lignes à chaque appui sur la télécommande) : c'est la cause
+    /// principale du manque de fluidité de cet accueil.
+    @State private var memoLignes: [Int: [Ligne]] = [:]
+    @State private var memoCle: String = ""
 
     /// Catégories du portail (Stalker) : elles ne sont pas dans AppModel,
     /// il faut les demander comme le fait l'écran VOD / Séries.
     @StateObject private var genresVod = GenreStore()
     @StateObject private var genresSeries = GenreStore()
-
-    private let clock = Timer.publish(every: 20, on: .main, in: .common).autoconnect()
 
     private var sourceStalker: SourceConfig? {
         guard let s = settings.activeSource, s.kind == .stalker else { return nil }
@@ -105,13 +109,51 @@ struct StbEmuHomeView: View {
 
     // MARK: - Contenu de la colonne, onglet par onglet
 
+    /// Signature légère de tout ce qui peut modifier le contenu des colonnes.
+    /// Elle ne lit que quelques propriétés, alors que le calcul complet des
+    /// sept listes parcourt toutes les catégories.
+    private var signature: String {
+        [
+            settings.activeSource?.id.uuidString ?? "-",
+            settings.activeSource?.displayName ?? "-",
+            String(settings.settings.sortMode.rawValue),
+            String(library.data.hiddenCategories.count),
+            library.data.hiddenCategories.joined(separator: ","),
+            String(library.data.categoryOrder.count),
+            String(model.items.count),
+            String(genresVod.genres.count),
+            String(genresSeries.genres.count),
+            genresVod.ready ? "1" : "0",
+            genresSeries.ready ? "1" : "0"
+        ].joined(separator: "|")
+    }
+
     private func lignes(pour index: Int) -> [Ligne] {
+        // Cache valide : on renvoie la liste déjà construite, sans rien
+        // recalculer (c'est ce qui rend les déplacements instantanés).
+        if memoCle == signature, let cache = memoLignes[index] { return cache }
+        return lignesCalculees(pour: index)
+    }
+
+    private func lignesCalculees(pour index: Int) -> [Ligne] {
         // Identifiants préfixés par le numéro d'onglet : unique entre les
         // colonnes (le focus ne peut être que sur une seule ligne).
         lignesBrutes(pour: index).map { l in
             Ligne(id: "\(index)|\(l.id)", titre: l.titre, route: l.route,
                   icone: l.icone, etoile: l.etoile, separateur: l.separateur)
         }
+    }
+
+    /// Reconstruit le cache des sept colonnes d'un seul coup, hors du corps
+    /// de la vue (l'état ne doit jamais être modifié pendant un rendu).
+    private func rafraichirMemo() {
+        var table: [Int: [Ligne]] = [:]
+        table.reserveCapacity(onglets.count)
+        for index in 0..<onglets.count {
+            table[index] = lignesCalculees(pour: index)
+        }
+        memoLignes = table
+        memoCle = signature
     }
 
     private func lignesBrutes(pour index: Int) -> [Ligne] {
@@ -197,10 +239,27 @@ struct StbEmuHomeView: View {
         }
     }
 
-    private var heure: String {
-        let f = DateFormatter()
-        f.dateFormat = "HH:mm"
-        return f.string(from: now)
+    /// Horloge isolée dans sa propre vue : sinon le rafraîchissement toutes
+    /// les 20 s reconstruisait toute la page d'accueil. Le formateur est créé
+    /// une seule fois, au lieu d'un `DateFormatter` par rendu.
+    private struct HorlogeSTB: View {
+
+        @State private var maintenant = Date()
+
+        private static let format: DateFormatter = {
+            let formateur = DateFormatter()
+            formateur.dateFormat = "HH:mm"
+            return formateur
+        }()
+
+        var body: some View {
+            Text(Self.format.string(from: maintenant))
+                .font(.system(size: 26, weight: .semibold))
+                .foregroundColor(.white.opacity(0.95))
+                .onReceive(Timer.publish(every: 20, on: .main, in: .common).autoconnect()) { valeur in
+                    maintenant = valeur
+                }
+        }
     }
 
     @MainActor private var versionTexte: String {
@@ -222,9 +281,7 @@ struct StbEmuHomeView: View {
                 fond
 
                 // Horloge (haut droite)
-                Text(heure)
-                    .font(.system(size: 26, weight: .semibold))
-                    .foregroundColor(.white.opacity(0.95))
+                HorlogeSTB()
                     .padding(.trailing, 46)
                     .frame(width: largeur, alignment: .trailing)
                     .offset(y: 16)
@@ -267,7 +324,6 @@ struct StbEmuHomeView: View {
                     .offset(y: hauteur - 32)
             }
         }
-        .onReceive(clock) { now = $0 }
         .onChange(of: focusLigne) { _, nouveau in
             // L'identifiant d'une ligne commence par « <onglet>| » : quand le
             // curseur passe dans une colonne voisine, on change d'onglet.
@@ -279,6 +335,7 @@ struct StbEmuHomeView: View {
             }
         }
         .onAppear {
+            rafraichirMemo()
             // Le curseur démarre dans la liste, comme sur les photos, et il
             // n'en sort jamais : les tuiles du bas ne prennent pas le focus.
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
@@ -293,6 +350,10 @@ struct StbEmuHomeView: View {
             await genresVod.load(source: src, kind: .vod)
             await genresSeries.load(source: src, kind: .series)
         }
+        // Les catégories arrivent après le premier affichage (cache disque
+        // puis portail) : le cache est reconstruit une fois, pas à chaque
+        // déplacement du curseur.
+        .onChange(of: signature) { _, _ in rafraichirMemo() }
     }
 
     // MARK: - Carrousel de tuiles (bas)
@@ -357,7 +418,10 @@ struct StbEmuHomeView: View {
     private func colonne(_ index: Int) -> some View {
         let items = lignes(pour: index)
         return ScrollView {
-            VStack(spacing: 10) {
+            // Liste paresseuse : seules les lignes visibles sont construites.
+            // Avant, les sept colonnes instanciaient toutes leurs centaines de
+            // boutons à chaque rendu, ce qui saccadait la navigation.
+            LazyVStack(spacing: 10) {
                 ForEach(items) { ligne in
                     ligneView(ligne)
                 }
