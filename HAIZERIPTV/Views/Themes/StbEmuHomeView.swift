@@ -7,10 +7,10 @@ import SwiftUI
 ///   FAVORIS · RECHERCHE · SOURCE · RÉGLAGES) : la tuile active est au
 ///   centre avec un liseré cyan, ses voisines à gauche et à droite ;
 /// - la colonne est collée au-dessus de la tuile active ;
-/// - curseur dans la liste : haut/bas parcourt, gauche/droite fait tourner
-///   le carrousel et change la colonne sans quitter la liste ;
-/// - curseur sur les tuiles : gauche/droite fait tourner le carrousel,
-///   haut remonte dans la colonne ;
+/// - le curseur reste TOUJOURS dans la liste (les tuiles ne prennent pas le
+///   focus) : haut/bas parcourt les catégories, et gauche/droite fait
+///   tourner le carrousel (donc change d'onglet et de colonne) même quand le
+///   curseur est sur une catégorie ; le curseur ne descend jamais en bas ;
 /// - horloge en haut à droite, version en bas à droite.
 struct StbEmuHomeView: View {
 
@@ -66,7 +66,6 @@ struct StbEmuHomeView: View {
     @State private var actif: Int = 0
     @State private var now = Date()
     @FocusState private var focusLigne: String?
-    @FocusState private var focusTuile: Int?
 
     /// Catégories du portail (Stalker) : elles ne sont pas dans AppModel,
     /// il faut les demander comme le fait l'écran VOD / Séries.
@@ -237,14 +236,11 @@ struct StbEmuHomeView: View {
             }
         }
         .onReceive(clock) { now = $0 }
-        .onChange(of: focusTuile) { _, n in
-            guard let n, n != actif else { return }
-            withAnimation(.easeInOut(duration: 0.18)) { actif = n }
-        }
         .onAppear {
-            // Le curseur démarre dans la liste, comme sur les photos.
+            // Le curseur démarre dans la liste, comme sur les photos, et il
+            // n'en sort jamais : les tuiles du bas ne prennent pas le focus.
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
-                if focusLigne == nil && focusTuile == nil {
+                if focusLigne == nil {
                     focusLigne = lignes(pour: actif).first(where: { $0.route != nil })?.id
                 }
             }
@@ -279,44 +275,36 @@ struct StbEmuHomeView: View {
             }
         }
         .frame(width: largeur, height: tileH)
-        .focusSection()
     }
 
+    /// Tuile d'illustration : elle ne prend JAMAIS le focus (le curseur reste
+    /// dans la liste) ; elle reflète seulement l'onglet actif.
     private func tuile(_ index: Int) -> some View {
-        let estFocus = focusTuile == index
         let estActif = actif == index
         let o = onglets[index]
-        return Button {
-            actif = index
-        } label: {
-            ZStack {
-                if let asset = o.asset {
-                    Image(asset)
-                        .resizable()
-                        .aspectRatio(contentMode: .fill)
-                } else {
-                    RemoteImage(url: o.art, contentMode: .fill)
-                }
-                Text(o.titre)
-                    .font(.system(size: 46, weight: .heavy, design: .rounded))
-                    .foregroundColor(.white)
-                    .shadow(color: .black.opacity(0.6), radius: 6, x: 0, y: 2)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.55)
-                    .padding(.horizontal, 14)
+        return ZStack {
+            if let asset = o.asset {
+                Image(asset)
+                    .resizable()
+                    .aspectRatio(contentMode: .fill)
+            } else {
+                RemoteImage(url: o.art, contentMode: .fill)
             }
-            .frame(width: tileW, height: tileH)
-            .clipShape(RoundedRectangle(cornerRadius: 14))
-            .overlay(
-                RoundedRectangle(cornerRadius: 14)
-                    .stroke(estActif ? Color(hex: 0x67E8F9) : Color.white.opacity(0.22),
-                            lineWidth: estActif ? 4 : 1)
-            )
-            .scaleEffect(estFocus ? 1.05 : 1.0)
-            .animation(.easeOut(duration: 0.14), value: estFocus)
+            Text(o.titre)
+                .font(.system(size: 46, weight: .heavy, design: .rounded))
+                .foregroundColor(.white)
+                .shadow(color: .black.opacity(0.6), radius: 6, x: 0, y: 2)
+                .lineLimit(1)
+                .minimumScaleFactor(0.55)
+                .padding(.horizontal, 14)
         }
-        .buttonStyle(.plain)
-        .focused($focusTuile, equals: index)
+        .frame(width: tileW, height: tileH)
+        .clipShape(RoundedRectangle(cornerRadius: 14))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14)
+                .stroke(estActif ? Color(hex: 0x67E8F9) : Color.white.opacity(0.22),
+                        lineWidth: estActif ? 4 : 1)
+        )
     }
 
     // MARK: - Colonne du contenu
