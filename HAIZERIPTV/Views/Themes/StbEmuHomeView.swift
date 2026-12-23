@@ -34,11 +34,6 @@ struct StbEmuHomeView: View {
         var separateur: Bool = false
     }
 
-    private struct Onglet {
-        let titre: String
-        let art: String
-        var asset: String? = nil
-    }
 
     /// Ordre du carrousel : TV → VOD → SÉRIES → FAVORIS → RECHERCHE → SOURCE → RÉGLAGES.
     private let onglets: [Onglet] = [
@@ -296,53 +291,62 @@ struct StbEmuHomeView: View {
     // MARK: - Corps
 
     var body: some View {
-        GeometryReader { geo in
-            let largeur = geo.size.width
-            let hauteur = geo.size.height
+        // Le bouton racine est le seul élément focusable de l'écran : c'est
+        // lui qui reçoit OK (son action) et les flèches (onMoveCommand).
+        // Un simple `.onTapGesture` sur une vue `.focusable()` ne recevait OK
+        // qu'une fois sur deux ; un vrai bouton répond à tous les coups.
+        Button(action: valider) {
+            GeometryReader { geo in
+                let largeur = geo.size.width
+                let hauteur = geo.size.height
 
-            ZStack(alignment: .topLeading) {
-                fond
+                ZStack(alignment: .topLeading) {
+                    fond
 
-                // Horloge (haut droite)
-                HorlogeSTB()
-                    .padding(.trailing, 46)
-                    .frame(width: largeur, alignment: .trailing)
-                    .offset(y: 16)
+                    // Horloge (haut droite)
+                    HorlogeSTB()
+                        .padding(.trailing, 46)
+                        .frame(width: largeur, alignment: .trailing)
+                        .offset(y: 16)
 
-                // Une seule colonne, celle de l'onglet actif. Plus de vue
-                // défilante de sept colonnes : le contenu ne peut donc plus
-                // provenir d'un autre onglet que celui du curseur. Le
-                // carrousel du bas tourne en boucle (360°) en même temps.
-                colonne
-                    .frame(width: colW, height: colH)
-                    .offset(x: (largeur - colW) / 2, y: colTop)
+                    // Une seule colonne, celle de l'onglet actif. Plus de vue
+                    // défilante de sept colonnes : le contenu ne peut donc plus
+                    // provenir d'un autre onglet que celui du curseur. Le
+                    // carrousel du bas tourne en boucle (360°) en même temps.
+                    colonne
+                        .frame(width: colW, height: colH)
+                        .offset(x: (largeur - colW) / 2, y: colTop)
 
-                // Carrousel de tuiles, en bas
-                tuiles(largeur: largeur)
-                    .offset(y: tileTop)
+                    // Carrousel de tuiles, en bas
+                    TuilesSTB(onglets: onglets, actif: actif, largeur: largeur,
+                              tileW: tileW, tileH: tileH, tileGap: tileGap)
+                        .equatable()
+                        .offset(y: tileTop)
 
-                // Version (bas droite)
-                Text(versionTexte)
-                    .font(.system(size: 18, weight: .medium))
-                    .foregroundColor(.white.opacity(0.7))
-                    .padding(.trailing, 34)
-                    .frame(width: largeur, alignment: .trailing)
-                    .offset(y: hauteur - 32)
+                    // Version (bas droite)
+                    Text(versionTexte)
+                        .font(.system(size: 18, weight: .medium))
+                        .foregroundColor(.white.opacity(0.7))
+                        .padding(.trailing, 34)
+                        .frame(width: largeur, alignment: .trailing)
+                        .offset(y: hauteur - 32)
+                }
+                .contentShape(Rectangle())
             }
         }
-        .contentShape(Rectangle())
-        .focusable()
+        .buttonStyle(BoutonSansEffet())
         .focused($focusPrincipal)
         .focusEffectDisabled()
         .onMoveCommand(perform: deplacer)
-        // OK : ouvre la ligne en surbrillance (comme le panneau du direct).
-        .onTapGesture(perform: valider)
         .onAppear {
             rafraichirMemo()
             bornerSelection()
             // Le panneau prend le focus tout de suite : les flèches lui
             // arrivent directement, sans dépendre du moteur de focus.
             DispatchQueue.main.async { focusPrincipal = true }
+            // Le son est préparé hors du fil d'affichage : le premier appui
+            // ne l'attend pas.
+            ClickNavigateur.shared.preparer()
         }
         .task(id: settings.activeSource?.id) {
             // Catégories VOD et séries du portail Stalker.
@@ -362,60 +366,8 @@ struct StbEmuHomeView: View {
         .onDisappear { ClickNavigateur.shared.arreter() }
     }
 
-    // MARK: - Carrousel de tuiles (bas)
-
-    private var vision: [Int] {
-        let n = onglets.count
-        return [(actif - 1 + n) % n, actif, (actif + 1) % n]
-    }
-
-    private func decalage(_ index: Int) -> Int {
-        let n = onglets.count
-        if index == actif { return 0 }
-        if index == (actif - 1 + n) % n { return -1 }
-        return 1
-    }
-
-    private func tuiles(largeur: CGFloat) -> some View {
-        ZStack {
-            ForEach(vision, id: \.self) { index in
-                tuile(index)
-                    .offset(x: CGFloat(decalage(index)) * (tileW + tileGap))
-            }
-        }
-        .frame(width: largeur, height: tileH)
-        .animation(.easeOut(duration: 0.12), value: actif)
-    }
-
-    /// Tuile d'illustration : elle ne prend JAMAIS le focus (le curseur reste
-    /// dans la liste) ; elle reflète seulement l'onglet actif.
-    private func tuile(_ index: Int) -> some View {
-        let estActif = actif == index
-        let o = onglets[index]
-        return ZStack {
-            if let asset = o.asset {
-                Image(asset)
-                    .resizable()
-                    .aspectRatio(contentMode: .fill)
-            } else {
-                RemoteImage(url: o.art, contentMode: .fill)
-            }
-            Text(o.titre)
-                .font(.system(size: 46, weight: .heavy, design: .rounded))
-                .foregroundColor(.white)
-                .shadow(color: .black.opacity(0.6), radius: 6, x: 0, y: 2)
-                .lineLimit(1)
-                .minimumScaleFactor(0.55)
-                .padding(.horizontal, 14)
-        }
-        .frame(width: tileW, height: tileH)
-        .clipShape(RoundedRectangle(cornerRadius: 14))
-        .overlay(
-            RoundedRectangle(cornerRadius: 14)
-                .stroke(estActif ? Color(hex: 0x67E8F9) : Color.white.opacity(0.22),
-                        lineWidth: estActif ? 4 : 1)
-        )
-    }
+    // Le carrousel de tuiles vit dans sa propre vue (TuilesSTB, en bas de ce
+    // fichier) pour ne pas etre reconstruit quand seule la selection bouge.
 
     // MARK: - Colonnes du contenu
 
@@ -594,4 +546,90 @@ struct StbEmuHomeView: View {
         .drawingGroup()
         .ignoresSafeArea()
     }
+}
+
+/// Style neutre pour le bouton racine de l'accueil : il doit rester
+/// strictement invisible à l'écran (aucun assombrissement à l'appui).
+private struct BoutonSansEffet: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+    }
+}
+
+/// Carrousel de tuiles du bas. Vue séparée et Equatable : quand on descend
+/// dans la liste (seule la sélection change), SwiftUI ne la recalcule pas du
+/// tout. Elle ne dépend que de l'onglet actif.
+private struct TuilesSTB: View, Equatable {
+
+    let onglets: [Onglet]
+    let actif: Int
+    let largeur: CGFloat
+    let tileW: CGFloat
+    let tileH: CGFloat
+    let tileGap: CGFloat
+
+    static func == (a: TuilesSTB, b: TuilesSTB) -> Bool {
+        a.actif == b.actif && a.largeur == b.largeur && a.onglets.count == b.onglets.count
+    }
+
+    private var vision: [Int] {
+        let n = onglets.count
+        return [(actif - 1 + n) % n, actif, (actif + 1) % n]
+    }
+
+    private func decalage(_ index: Int) -> Int {
+        let n = onglets.count
+        if index == actif { return 0 }
+        if index == (actif - 1 + n) % n { return -1 }
+        return 1
+    }
+
+    var body: some View {
+        ZStack {
+            ForEach(vision, id: \.self) { index in
+                tuile(index)
+                    .offset(x: CGFloat(decalage(index)) * (tileW + tileGap))
+            }
+        }
+        .frame(width: largeur, height: tileH)
+        .animation(.easeOut(duration: 0.12), value: actif)
+    }
+
+    /// Tuile d'illustration : elle ne prend JAMAIS le focus (le curseur reste
+    /// dans la liste) ; elle reflète seulement l'onglet actif.
+    @ViewBuilder
+    private func tuile(_ index: Int) -> some View {
+        let estActif = actif == index
+        let o = onglets[index]
+        ZStack {
+            if let asset = o.asset {
+                Image(asset)
+                    .resizable()
+                    .aspectRatio(contentMode: .fill)
+            } else {
+                RemoteImage(url: o.art, contentMode: .fill)
+            }
+            Text(o.titre)
+                .font(.system(size: 46, weight: .heavy, design: .rounded))
+                .foregroundColor(.white)
+                .shadow(color: .black.opacity(0.6), radius: 6, x: 0, y: 2)
+                .lineLimit(1)
+                .minimumScaleFactor(0.55)
+                .padding(.horizontal, 14)
+        }
+        .frame(width: tileW, height: tileH)
+        .clipShape(RoundedRectangle(cornerRadius: 14))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14)
+                .stroke(estActif ? Color(hex: 0x67E8F9) : Color.white.opacity(0.22),
+                        lineWidth: estActif ? 4 : 1)
+        )
+    }
+}
+
+/// Un onglet du carrousel : son libelle et l'illustration de sa tuile.
+private struct Onglet {
+    let titre: String
+    let art: String
+    var asset: String? = nil
 }
