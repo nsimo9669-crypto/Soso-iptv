@@ -65,9 +65,18 @@ struct StbEmuHomeView: View {
     private let colW: CGFloat = 560
     private let colH: CGFloat = 604
     private let colTop: CGFloat = 100
+    /// Nombre de lignes rendues à la fois (colonne de 604 pt, lignes de 66 pt).
+    private let rangeesVisibles = 7
 
     @State private var actif: Int = 0
-    @FocusState private var focusLigne: String?
+    /// Position dans la colonne de l'onglet actif. La colonne est la SEULE
+    /// source de vérité : le contenu affiché et la tuile allumée en bas
+    /// viennent tous les deux de `actif`, ils ne peuvent donc plus se
+    /// désynchroniser.
+    @State private var selection: Int = 0
+    /// Le panneau garde lui-même le focus : les quatre flèches arrivent
+    /// directement ici, sans passer par le moteur de focus de tvOS.
+    @FocusState private var focusPrincipal: Bool
 
     /// Cache du contenu des sept colonnes. Sans lui, chaque déplacement du
     /// curseur reconstruisait les sept listes complètes (plusieurs centaines
@@ -294,30 +303,14 @@ struct StbEmuHomeView: View {
                     .frame(width: largeur, alignment: .trailing)
                     .offset(y: 16)
 
-                // Colonnes du contenu : les 7 colonnes sont côte à côte dans
-                // une vue défilante large d'UNE colonne. Seule celle de
-                // l'onglet actif est visible ; avec gauche/droite, le moteur
-                // de focus tvOS passe nativement à la colonne voisine (même
-                // mécanisme que la rangée de tuiles de l'accueil de base).
-                ScrollViewReader { proxy in
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 0) {
-                            ForEach(0..<onglets.count, id: \.self) { idx in
-                                colonne(idx)
-                                    .frame(width: colW, height: colH)
-                                    .id(idx)
-                            }
-                        }
-                        .scrollTargetLayout()
-                    }
+                // Une seule colonne, celle de l'onglet actif. Plus de vue
+                // défilante de sept colonnes : le contenu ne peut donc plus
+                // provenir d'un autre onglet que celui du curseur. Le
+                // carrousel du bas tourne en boucle (360°) en même temps.
+                colonne
                     .frame(width: colW, height: colH)
-                    .scrollTargetBehavior(.viewAligned)
                     .offset(x: (largeur - colW) / 2, y: colTop)
-                    .onChange(of: actif) { _, n in
-                        // Recale la colonne active exactement au centre.
-                        proxy.scrollTo(n, anchor: .center)
-                    }
-                }
+                    .animation(.easeOut(duration: 0.05), value: actif)
 
                 // Carrousel de tuiles, en bas
                 tuiles(largeur: largeur)
@@ -332,25 +325,19 @@ struct StbEmuHomeView: View {
                     .offset(y: hauteur - 32)
             }
         }
-        .onChange(of: focusLigne) { _, nouveau in
-            // L'identifiant d'une ligne commence par « <onglet>| » : quand le
-            // curseur passe dans une colonne voisine, on change d'onglet.
-            guard let nouveau,
-                  let barre = nouveau.firstIndex(of: "|"),
-                  let idx = Int(nouveau[nouveau.startIndex..<barre]) else { return }
-            if idx != actif {
-                withAnimation(.easeInOut(duration: 0.18)) { actif = idx }
-            }
-        }
+        .contentShape(Rectangle())
+        .focusable()
+        .focused($focusPrincipal)
+        .focusEffectDisabled()
+        .onMoveCommand(perform: deplacer)
+        // OK : ouvre la ligne en surbrillance (comme le panneau du direct).
+        .onTapGesture(perform: valider)
         .onAppear {
             rafraichirMemo()
-            // Le curseur démarre dans la liste, comme sur les photos, et il
-            // n'en sort jamais : les tuiles du bas ne prennent pas le focus.
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
-                if focusLigne == nil {
-                    focusLigne = lignes(pour: actif).first(where: { $0.route != nil })?.id
-                }
-            }
+            bornerSelection()
+            // Le panneau prend le focus tout de suite : les flèches lui
+            // arrivent directement, sans dépendre du moteur de focus.
+            DispatchQueue.main.async { focusPrincipal = true }
         }
         .task(id: settings.activeSource?.id) {
             // Catégories VOD et séries du portail Stalker.
@@ -361,7 +348,10 @@ struct StbEmuHomeView: View {
         // Les catégories arrivent après le premier affichage (cache disque
         // puis portail) : le cache est reconstruit une fois, pas à chaque
         // déplacement du curseur.
-        .onChange(of: signature) { _, _ in rafraichirMemo() }
+        .onChange(of: signature) { _, _ in
+            rafraichirMemo()
+            bornerSelection()
+        }
     }
 
     // MARK: - Carrousel de tuiles (bas)
@@ -423,41 +413,101 @@ struct StbEmuHomeView: View {
 
     // MARK: - Colonne du contenu
 
-    private func colonne(_ index: Int) -> some View {
-        let items = lignes(pour: index)
-        return ScrollView {
-            // Liste paresseuse : seules les lignes visibles sont construites.
-            // Avant, les sept colonnes instanciaient toutes leurs centaines de
-            // boutons à chaque rendu, ce qui saccadait la navigation.
-            LazyVStack(spacing: 10) {
-                ForEach(items) { ligne in
-                    ligneView(ligne)
-                }
-            }
-            .padding(14)
-        }
-        .background(
+    /// Lignes de l'onglet actif (liste déjà mise en cache).
+    private var lignesActives: [Ligne] {
+        lignes(pour: actif)
+    }
+
+    /// Fenêtre de lignes rendues : la sélection reste au centre. Comme dans le
+    /// sélecteur du direct, une fenêtre glissante coûte bien moins cher qu'un
+    /// défilement de plusieurs centaines de lignes.
+    private var fenetre: Range<Int> {
+        let total = lignesActives.count
+        guard total > rangeesVisibles else { return 0..<total }
+        let depart = min(max(0, selection - rangeesVisibles / 2), total - rangeesVisibles)
+        return depart..<(depart + rangeesVisibles)
+    }
+
+    private var colonne: some View {
+        let items = lignesActives
+        return ZStack(alignment: .top) {
             RoundedRectangle(cornerRadius: 16)
                 .fill(LinearGradient(colors: [Color(hex: 0x1B4FB5).opacity(0.55),
                                               Color(hex: 0x10357E).opacity(0.55)],
                                      startPoint: .top, endPoint: .bottom))
-        )
+
+            VStack(spacing: 10) {
+                ForEach(Array(fenetre), id: \.self) { index in
+                    ligneView(items[index], selectionne: index == selection)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(14)
+            .frame(height: colH, alignment: .top)
+            .clipped()
+        }
         .clipShape(RoundedRectangle(cornerRadius: 16))
         .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color(hex: 0x82B9FF).opacity(0.35), lineWidth: 1))
+        .animation(.easeOut(duration: 0.05), value: selection)
+    }
+
+    // MARK: - Télécommande
+
+    /// Toutes les touches arrivent ici, le panneau gardant le focus :
+    /// HAUT / BAS parcourent la colonne de l'onglet affiché, GAUCHE / DROITE
+    /// font tourner le carrousel sur 360° (après RÉGLAGES on revient sur TV,
+    /// et après TV on retombe sur RÉGLAGES dans l'autre sens).
+    private func deplacer(_ direction: MoveCommandDirection) {
+        switch direction {
+        case .up:
+            guard selection > 0 else { return }
+            selection -= 1
+        case .down:
+            guard selection < lignesActives.count - 1 else { return }
+            selection += 1
+        case .left:
+            changerOnglet(pas: -1)
+        case .right:
+            changerOnglet(pas: 1)
+        @unknown default:
+            return
+        }
+    }
+
+    private func changerOnglet(pas: Int) {
+        let total = onglets.count
+        guard total > 0 else { return }
+        let suivant = ((actif + pas) % total + total) % total
+        actif = suivant
+        // Nouvel onglet : on repart de sa première ligne.
+        selection = 0
+    }
+
+    private func valider() {
+        let items = lignesActives
+        guard items.indices.contains(selection) else { return }
+        guard let route = items[selection].route else { return }
+        onNavigate(route)
+    }
+
+    /// Les catégories arrivent en plusieurs fois : on garde toujours le
+    /// curseur dans les limites de la liste affichée.
+    private func bornerSelection() {
+        let total = lignes(pour: actif).count
+        if total <= 0 { selection = 0; return }
+        if selection > total - 1 { selection = total - 1 }
+        if selection < 0 { selection = 0 }
     }
 
     @ViewBuilder
-    private func ligneView(_ ligne: Ligne) -> some View {
-        let estFocus = focusLigne == ligne.id
-        if let route = ligne.route {
-            Button(action: { onNavigate(route) }) {
-                contenuLigne(ligne, estFocus: estFocus)
-            }
-            .buttonStyle(.plain)
-            .focused($focusLigne, equals: ligne.id)
-        } else {
+    private func ligneView(_ ligne: Ligne, selectionne: Bool) -> some View {
+        // Aucun bouton natif : c'est le panneau qui garde le focus, sinon les
+        // flèches seraient avalées par le moteur de focus de tvOS.
+        if ligne.route == nil {
             contenuLigne(ligne, estFocus: false)
                 .opacity(0.8)
+        } else {
+            contenuLigne(ligne, estFocus: selectionne)
         }
     }
 
