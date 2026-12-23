@@ -8,9 +8,11 @@ import SwiftUI
 ///   centre avec un liseré cyan, ses voisines à gauche et à droite ;
 /// - la colonne est collée au-dessus de la tuile active ;
 /// - le curseur reste TOUJOURS dans la liste (les tuiles ne prennent pas le
-///   focus) : haut/bas parcourt les catégories, et gauche/droite fait
-///   tourner le carrousel (donc change d'onglet et de colonne) même quand le
-///   curseur est sur une catégorie ; le curseur ne descend jamais en bas ;
+///   focus) : haut/bas parcourt les catégories, et gauche/droite passe à la
+///   colonne voisine — chaque onglet a sa colonne, placée hors écran à
+///   gauche et à droite, donc le moteur de focus tvOS fait le déplacement
+///   nativement, même quand le curseur est sur une catégorie ; la colonne
+///   qui prend le focus vient au centre et le carrousel tourne ;
 /// - horloge en haut à droite, version en bas à droite.
 struct StbEmuHomeView: View {
 
@@ -62,6 +64,10 @@ struct StbEmuHomeView: View {
     private let colW: CGFloat = 560
     private let colH: CGFloat = 604
     private let colTop: CGFloat = 100
+    /// Écart entre la colonne active et ses voisines : les voisines sont hors
+    /// écran mais restent focusables. C'est le moteur de focus tvOS qui, sur
+    /// gauche/droite, déplace le curseur d'une colonne à l'autre.
+    private let pasColonne: CGFloat = 1260
 
     @State private var actif: Int = 0
     @State private var now = Date()
@@ -103,6 +109,15 @@ struct StbEmuHomeView: View {
     // MARK: - Contenu de la colonne, onglet par onglet
 
     private func lignes(pour index: Int) -> [Ligne] {
+        // Identifiants préfixés par le numéro d'onglet : unique entre les
+        // colonnes (le focus ne peut être que sur une seule ligne).
+        lignesBrutes(pour: index).map { l in
+            Ligne(id: "\(index)|\(l.id)", titre: l.titre, route: l.route,
+                  icone: l.icone, etoile: l.etoile, separateur: l.separateur)
+        }
+    }
+
+    private func lignesBrutes(pour index: Int) -> [Ligne] {
         switch index {
         case 0: // TV
             var l: [Ligne] = [
@@ -217,10 +232,16 @@ struct StbEmuHomeView: View {
                     .frame(width: largeur, alignment: .trailing)
                     .offset(y: 16)
 
-                // Colonne du contenu, au-dessus de la tuile active
-                colonne
-                    .frame(width: colW, height: colH)
-                    .offset(x: (largeur - colW) / 2, y: colTop)
+                // Colonnes du contenu : celle de l'onglet actif au centre,
+                // celles des onglets voisins hors écran à gauche / à droite.
+                ZStack(alignment: .topLeading) {
+                    ForEach(colonnesVisibles, id: \.self) { idx in
+                        colonne(idx)
+                            .frame(width: colW, height: colH)
+                            .offset(x: (largeur - colW) / 2 + CGFloat(deltaColonne(idx)) * pasColonne,
+                                    y: colTop)
+                    }
+                }
 
                 // Carrousel de tuiles, en bas
                 tuiles(largeur: largeur)
@@ -236,6 +257,16 @@ struct StbEmuHomeView: View {
             }
         }
         .onReceive(clock) { now = $0 }
+        .onChange(of: focusLigne) { _, nouveau in
+            // L'identifiant d'une ligne commence par « <onglet>| » : quand le
+            // curseur passe dans une colonne voisine, on change d'onglet.
+            guard let nouveau,
+                  let barre = nouveau.firstIndex(of: "|"),
+                  let idx = Int(nouveau[nouveau.startIndex..<barre]) else { return }
+            if idx != actif {
+                withAnimation(.easeInOut(duration: 0.18)) { actif = idx }
+            }
+        }
         .onAppear {
             // Le curseur démarre dans la liste, comme sur les photos, et il
             // n'en sort jamais : les tuiles du bas ne prennent pas le focus.
@@ -275,6 +306,7 @@ struct StbEmuHomeView: View {
             }
         }
         .frame(width: largeur, height: tileH)
+        .animation(.easeInOut(duration: 0.18), value: actif)
     }
 
     /// Tuile d'illustration : elle ne prend JAMAIS le focus (le curseur reste
@@ -307,10 +339,27 @@ struct StbEmuHomeView: View {
         )
     }
 
-    // MARK: - Colonne du contenu
+    // MARK: - Colonnes du contenu
 
-    private var colonne: some View {
-        let items = lignes(pour: actif)
+    /// Colonnes rendues : l'active au centre, ses deux voisines (cycle) hors
+    /// écran. Le curseur peut donc passer de l'une à l'autre avec gauche/droite.
+    private var colonnesVisibles: [Int] {
+        let n = onglets.count
+        return [(actif - 1 + n) % n, actif, (actif + 1) % n]
+    }
+
+    /// Position d'une colonne par rapport à l'active : -1 à gauche, 0 au
+    /// centre, +1 à droite (en tenant compte du cycle).
+    private func deltaColonne(_ index: Int) -> Int {
+        let n = onglets.count
+        var d = index - actif
+        if d > n / 2 { d -= n }
+        if d < -(n / 2) { d += n }
+        return d
+    }
+
+    private func colonne(_ index: Int) -> some View {
+        let items = lignes(pour: index)
         return ScrollView {
             VStack(spacing: 10) {
                 ForEach(items) { ligne in
@@ -318,15 +367,6 @@ struct StbEmuHomeView: View {
                 }
             }
             .padding(14)
-        }
-        .id(actif)
-        // Curseur dans la liste : gauche/droite fait tourner le carrousel.
-        .onMoveCommand { direction in
-            switch direction {
-            case .left: basculer(-1)
-            case .right: basculer(1)
-            default: break
-            }
         }
         .background(
             RoundedRectangle(cornerRadius: 16)
@@ -336,18 +376,6 @@ struct StbEmuHomeView: View {
         )
         .clipShape(RoundedRectangle(cornerRadius: 16))
         .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color(hex: 0x82B9FF).opacity(0.35), lineWidth: 1))
-    }
-
-    /// Change d'onglet depuis la liste (gauche/droite) : le carrousel tourne,
-    /// la colonne change, et le curseur reste dans la liste sur le 1er élément.
-    private func basculer(_ delta: Int) {
-        let n = onglets.count
-        let cible = (actif + delta + n) % n
-        let premiere = lignes(pour: cible).first(where: { $0.route != nil })?.id
-        withAnimation(.easeInOut(duration: 0.18)) { actif = cible }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.09) {
-            if let premiere { focusLigne = premiere }
-        }
     }
 
     @ViewBuilder
