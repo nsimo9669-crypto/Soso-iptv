@@ -93,7 +93,7 @@ jobs:
         run: |
           set -euo pipefail
           WS=$(ls -d *.xcworkspace 2>/dev/null | head -1 || true)
-          XCP=$(find . -maxdepth 2 -name '*.xcodeproj' -not -path './Pods/*' | head -1)
+          XCP=$(find . -maxdepth 2 -name '*.xcodeproj' -not -path './Pods/*' | head -n 1 || true)
           echo "xcodeproj=$XCP workspace=$WS"
           if [ -n "$WS" ]; then
             ARGS="-workspace $WS"
@@ -130,8 +130,9 @@ jobs:
       - name: Empaqueter l'IPA non signee
         run: |
           set -euo pipefail
-          APP=$(find build/Build/Products -maxdepth 2 -type d -name '*.app' | grep '/Release-' | head -1)
+          APP=$(ls -d build/Build/Products/Release-*/*.app 2>/dev/null | head -n 1 || true)
           echo "APP=$APP"
+          if [ -z "$APP" ]; then echo "Aucune .app produite"; ls -R build/Build/Products | head -60; exit 1; fi
           NAME=$(basename "$APP" .app)
           rm -rf Payload "${NAME}-unsigned.ipa"
           mkdir -p Payload
