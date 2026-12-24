@@ -1,7 +1,7 @@
 import SwiftUI
 
 @main
-struct HAIZERIPTVApp: App {
+struct MySTBApp: App {
     var body: some Scene {
         WindowGroup {
             RootView()

@@ -26,7 +26,7 @@ jobs:
       - name: Prepare tvOS layered app icon
         run: |
           set -euo pipefail
-          CAT="HAIZERIPTV/Assets.xcassets"
+          CAT="MySTB/Assets.xcassets"
           SRC="$CAT/AppIcon.appiconset"
           BA="$CAT/BrandAssets.brandassets"
           HS="$BA/HomeScreen.imagestack"
@@ -75,15 +75,15 @@ jobs:
       - name: Build (unsigned, tvOS arm64)
         run: |
           set -o pipefail
-          if [ -d HAIZERIPTV.xcworkspace ]; then
+          if [ -d MySTB.xcworkspace ]; then
             echo "libVLC inclus : compilation du workspace"
-            TARGET="-workspace HAIZERIPTV.xcworkspace"
+            TARGET="-workspace MySTB.xcworkspace"
           else
             echo "libVLC absent : compilation du projet seul (AVPlayer)"
-            TARGET="-project HAIZERIPTV.xcodeproj"
+            TARGET="-project MySTB.xcodeproj"
           fi
           xcodebuild $TARGET \
-            -scheme HAIZERIPTV \
+            -scheme MySTB \
             -sdk appletvos \
             -configuration Release \
             -destination 'generic/platform=tvOS' \
@@ -95,19 +95,19 @@ jobs:
 
       - name: Package unsigned IPA
         run: |
-          APP_PATH="build/Build/Products/Release-appletvos/HAIZERIPTV.app"
+          APP_PATH="build/Build/Products/Release-appletvos/MySTB.app"
           ls -la "$APP_PATH"
-          rm -rf Payload HAIZERIPTVPLUS-tvOS-unsigned.ipa
+          rm -rf Payload MySTBPLUS-tvOS-unsigned.ipa
           mkdir -p Payload
           cp -R "$APP_PATH" Payload/
-          zip -qry HAIZERIPTVPLUS-tvOS-unsigned.ipa Payload
-          ls -lh HAIZERIPTVPLUS-tvOS-unsigned.ipa
+          zip -qry MySTBPLUS-tvOS-unsigned.ipa Payload
+          ls -lh MySTBPLUS-tvOS-unsigned.ipa
 
       - name: Upload IPA
         uses: actions/upload-artifact@v4
         with:
-          name: HAIZERIPTVPLUS-tvOS-unsigned
-          path: HAIZERIPTVPLUS-tvOS-unsigned.ipa
+          name: MySTBPLUS-tvOS-unsigned
+          path: MySTBPLUS-tvOS-unsigned.ipa
           if-no-files-found: error
 
       - name: Upload build log
