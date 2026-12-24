@@ -1,148 +1,182 @@
-# MySTB — Intégration XTREAM + M3U (fork de StbEmuTV Pro 4.4.2)
+# StbEmuTV Pro - Application iOS de lecture TV
 
-Projet d'extension **XTREAM Codes** + import de playlist **M3U** basé sur l'architecture
-de StbEmuTV-Pro 4.4.2 (com.yashal.stalkertvapp).
+## Description
 
-> **Nouvelle identité : `MySTB` — Bundle ID `com.mystb.tv`**
-> Distinct de StbEmuTV Pro (`com.yashal.stalkertvapp`). **Aucun écrasement** :
-> les deux apps coexistent sur iPhone, iPad ET Apple TV, chacune avec ses
-> conteneurs de données (UserDefaults / Keychain / Library) séparés.
+Application iOS complète de lecture TV, Radio et VOD avec support pour :
+- **Stalker MAG** (portail STB-EMU)
+- **Xtream Codes** (API player_api.php)
+- **Playlists M3U** (URL distante ou fichier uploadé)
+- **Google Cast** et **AirPlay**
+- **Télécommande Apple TV** avec boutons colorés (rouge, vert, jaune, bleu)
 
----
+## Fonctionnalités
 
-## 1. Ce que contient ce dossier
+### Sources de contenu
+- ✅ Stalker MAG (portal.php)
+- ✅ Xtream Codes (player_api.php)
+- ✅ M3U URL (lecture depuis une URL distante)
+- ✅ M3U Upload (lecture depuis un fichier local)
+- ✅ Catch-up TV
+- ✅ Guide EPG (Electronic Program Guide)
 
-```
-StbEmuTV-XTREAM/
-├── README.md                     ← ce fichier
-├── Info.plist                    ← Info.plist de la cible : MySTB + com.mystb.tv + XTREAM
-├── Sources/
-│   ├── XTREAM/
-│   │   ├── XTREAMModels.swift      Modèles (compte, canal live, VOD, série, EPG, M3U, profil)
-│   │   ├── XTREAMClient.swift      Client API du portail XTREAM (get_user_info, live,
-│   │   │                            vod, series, epg, get.php m3u_plus, URLs de stream)
-│   │   ├── M3UParser.swift         Parseur playlist M3U / M3U+ / #EXTM3U
-│   │   ├── ChannelBridge.swift     Mapping M3U/XTREAM -> URL décodeur + regroupement
-│   │   ├── XTREAMProfile.swift     Profil embarqué (credentials du compte XTREAM HIT)
-│   │   │                            + auto-login au lancement
-│   │   └── ProfileManager.swift    Multi-profils, mot de passe en Keychain
-│   │                                (espace com.mystb.tv, isolé de StbEmuTV Pro)
-│   ├── UI/
-│   │   ├── XTREAMLoginViewController.swift  Écran de connexion (portail/identifiants)
-│   │   ├── ChannelListViewController.swift  Liste groupée de chaînes/VOD, tap -> lecture
-│   │   └── M3UImportViewController.swift    Import M3U (URL collée ou fichier .m3u8)
-│   ├── AppDelegate+XTREAM.swift    Bootstrap + deep-links (mystb://, xtream://, stbemu://)
-│   └── Tests/XTREAMEndToEndTests.swift
-└── BuildScripts/
-    ├── inject_xtream.sh            Génère le plist de profil embarqué
-    └── repackage_ipa.sh            Force bundle ID com.mystb.tv + re-sign + .ipa
-```
+### Lecteurs
+- 📺 TV en direct (Live TV)
+- 🎬 VOD (Films et séries)
+- 📻 Radio
+- 📡 Cast / AirPlay
 
-## 2. Credentials XTREAM (embarqués)
+### Télécommande Apple TV
+- 🔴 Rouge : Favoris / Actions rapides
+- 🟢 Vert : Connexion / Lecture
+- 🟡 Jaune : Guide EPG / Info
+- 🔵 Bleu : Paramètres / Navigation
 
-```
-PORTAL : http://dhplus21.vip:80
-USER   : mo.emad777
-PASS   : 487152444
-EXP    : 08/06/2027  (TZ Africa/Cairo)
-M3U    : http://dhplus21.vip:80/get.php?username=mo.emad777&password=487152444&type=m3u_plus
-```
+## Installation
 
-Valeurs codées dans `Sources/XTREAM/XTREAMProfile.swift` et `Info.plist`
-(clé `XTREAMConfiguration`). L'app **auto-connecte** à chaque lancement si
-`AutoLogin` = true (mode idéal Apple TV : aucun clavier requis).
+### Prérequis
+- Xcode 15.0 ou supérieur
+- iOS 15.0 ou supérieur
+- Framework MobileVLCKit (à ajouter manuellement)
 
-## 3. Intégration dans le projet Xcode (chemin source)
+### Étapes d'installation
 
-Prérequis : **le projet source Xcode de StbEmuTV** (`.xcodeproj`). Un IPA ne
-contient pas le code source Swift, seulement le binaire : cette extension se
-compile dans le projet source.
-
-1. Ouvrir le projet Xcode original de StbEmuTV.
-2. **Créer une nouvelle cible ou changer l'identité de la cible existante** :
-   - `PRODUCT_NAME` / `CFBundleName` : **MySTB**
-   - `PRODUCT_BUNDLE_IDENTIFIER` : **com.mystb.tv**  ← la clé anti-écrasement
-   - Un **nouveau provisioning profile** pour `com.mystb.tv` (même équipe).
-3. Glisser le dossier `Sources/` dans la cible (cocher *Add to target*).
-4. Remplacer l'`Info.plist` de la cible par celui fourni — il porte
-   `CFBundleIdentifier = com.mystb.tv`, `CFBundleDisplayName = MySTB`,
-   la configuration XTREAM, les deep-links `mystb://` + `xtream://` et
-   l'import de fichiers `.m3u/.m3u8`. Le schéma `stbemu://` d'origine
-   est conservé dans `LSApplicationQueriesSchemes` mais ne pointe plus
-   cette app, pour ne pas interférer avec StbEmuTV Pro.
-5. Dans `AppDelegate.swift` :
-   ```swift
-   // application(_:didFinishLaunchingWithOptions:)
-   XTREAMProfileStore.shared.bootstrapIfNeeded()
+1. **Ouvrir le projet**
+   ```bash
+   open StbEmuTV/StbEmuTV.xcodeproj
    ```
-   Et pour les deep-links (iOS 14+) :
-   ```swift
-   func application(_ app: UIApplication, open url: URL) -> Bool {
-       return XTREAMBootstrap.handleOpen(url) != nil
-   }
-   ```
-6. L'interface **reprend exactement l'UI de StbEmuTV Pro** (storyboard Main,
-   liste de chaînes groupée, player FFmpeg/MobileVLCKit existant) : la couche
-   fournie ici ne remplace rien — elle alimente le même player avec des
-   URLs XTREAM/M3U via `ChannelBridge.playableStreamURL(for:)`.
 
-## 4. La voir sur Apple TV — point critique
+2. **Ajouter MobileVLCKit**
+   - Télécharger MobileVLCKit depuis : https://github.com/videolan/MobileVLCKit
+   - Drag & drop dans le projet Xcode
+   - Cocher "Copy items if needed"
 
-Une app **iOS/iPadOS ne s'affiche jamais dans l'app store de tvOS** :
-les deux plateformes ont des magasins distincts. Pour voir MySTB sur la
-télé, il faut :
+3. **Configurer les frameworks**
+   - Ajouter dans "General" > "Frameworks, Libraries, and Embedded Content" :
+     - AVFoundation.framework
+     - MediaPlayer.framework
+     - MobileVLCKit.framework
+     - CoreBluetooth.framework
+     - CoreData.framework
 
-- **Compiler aussi un target tvOS** dans Xcode (même code : la couche XTREAM
-  est 100% portable iOS/tvOS, `UIKit` → `tvOS UIKit` identique) :
-  - Product → Destination → *Apple TV*
-  - `PRODUCT_BUNDLE_IDENTIFIER` = **com.mystb.tv** (idem, tvOS a son propre
-    espace, donc toujours aucun conflit avec StbEmuTV Pro).
-  - Signer avec **"Apple Distribution"** + profil tvOS.
-- Installer le **build Apple TV** sur la TV via Finder (onglet Apple TV) ou
-  Xcode (device = ta TV en mode développeur).
-- L'app apparaîtra alors **à côté de** StbEmuTV Pro sur la télé, sous le
-  nom **MySTB**, avec son propre icône/space de données.
-- Le mode **auto-login embarqué** est crucial ici : pas de clavier sur la
-  télécommande → la connexion s'opère seule, `ChannelListViewController`
-  s'affiche directement sur la grille de chaînes.
+4. **Configurer les permissions**
+   - Dans "Info.plist" :
+     - NSBluetoothAlwaysUsageDescription
+     - NSLocalNetworkUsageDescription
+     - NSMicrophoneUsageDescription
 
-> Le script `repackage_ipa.sh` gère les deux cas : iOS (`iPhone
-> Distribution`) et tvOS (`Apple Distribution`), via la variable `CERT_NAME`.
+5. **Build et Run**
+   - Sélectionner un target (iPhone ou iPad)
+   - Build (⌘B)
+   - Run (⌘R)
 
-## 5. Surface API XTREAM utilisée (implémentée dans XTREAMClient)
+## Configuration des sources
 
-| Ressource        | Endpoint                                                        |
-|------------------|-----------------------------------------------------------------|
-| Compte           | `player_api.php?username=U&password=P&action=get_user_info`     |
-| Chaînes live     | `player_api.php?...&action=get_live_channels`                   |
-| Catégories live  | `player_api.php?...&action=get_live_categories`                 |
-| Catalog VOD      | `player_api.php?...&action=get_vod_catalog`                     |
-| Séries           | `player_api.php?...&action=get_series` / `get_series_info`      |
-| EPG court        | `player_api.php?...&action=get_short_epg`                       |
-| M3U+             | `get.php?username=U&password=P&type=m3u_plus`                   |
-| Stream live      | `live/U/P/<id>.ts`  (ou `.m3u8` / `.mp4`)                      |
-| Stream VOD       | `vod/U/P/<id>/<id>.<ext>`                                      |
-| Stream série     | `series/U/P/<id>/<ep>.<ext>`                                   |
+### Stalker MAG
+1. Ouvrir l'application
+2. Appuyer sur "Connecter" (bouton vert)
+3. Entrer l'URL du portail (ex: http://192.168.1.100:8080)
+4. Entrer le nom d'utilisateur et le mot de passe
+5. Appuyer sur "Tester" (bouton jaune) pour vérifier la connexion
 
-## 6. Anti-écrasement — résumé
+### Xtream Codes
+1. Appuyer sur "Connecter" (bouton vert)
+2. Entrer l'URL de l'API (ex: http://server.com:8080)
+3. Entrer le nom d'utilisateur et le mot de passe
+4. Appuyer sur "Tester" pour vérifier
 
-| Élément            | StbEmuTV Pro (original) | MySTB (ce build)        |
-|--------------------|-------------------------|-------------------------|
-| Nom affiché        | StbEmuTV                | **MySTB**               |
-| Bundle ID          | com.yashal.stalkertvapp | **com.mystb.tv**        |
-| Scheme principal   | stbemu://               | **mystb://** (+ xtream://) |
-| Keychain/Defaults  | com.yashal.stalkertvapp | **com.mystb.tv**        |
-| Conteneur données  | séparé                  | **séparé**              |
+### Playlist M3U
+1. Aller dans "Paramètres" > "Playlist M3U"
+2. Option 1 : Entrer l'URL d'une playlist M3U distante
+3. Option 2 : Appuyer sur "📁 Upload fichier M3U" pour sélectionner un fichier local
+4. Appuyer sur "Charger" (bouton vert)
 
-→ Les deux apps sont installées côte à côte, sur iPhone, iPad **et** Apple TV.
+## Utilisation
 
-## 7. Notes
+### Navigation
+- **Menu latéral** : Glisser depuis la gauche
+- **Boutons colorés** : Utiliser la télécommande Apple TV
+  - 🔴 Rouge : Actions rapides (favoris, etc.)
+  - 🟢 Vert : Connexion / Lecture
+  - 🟡 Jaune : Guide EPG / Info
+  - 🔵 Bleu : Paramètres / Navigation
 
-- `NSAllowsArbitraryLoads` = true actif (le portal parle en HTTP non-chiffré).
-- Les credentials sont embarqués pour usage immédiat ; `ProfileManager`
-  (espacé `com.mystb.tv`) permet d'ajouter des profils multiples depuis l'UI.
-- Respecte les licences de l'app d'origine (FFmpeg LGPL, Firebase, Apache 2.0 — cf. ack.txt).
-- **Légalité** : c'est un outil de lecture de ton propre compte ; le contenu
-  diffusé reste soumis au contrat de ton fournisseur de portail.
+### Lecteur TV
+- **Play/Pause** : Bouton sélection (centre)
+- **Volume** : Boutons volume de la télécommande
+- **Chaînes** : Navigation avec flèches
+- **EPG** : Bouton jaune
 
-_Généré par Abyss — 2026-12-24._
+### Cast / AirPlay
+- Aller dans "Paramètres" > "Cast / AirPlay"
+- Sélectionner l'appareil cible
+- Appuyer sur l'icône Cast dans le lecteur
+
+## Structure du projet
+
+```
+StbEmuTV/
+├── StbEmuTV.xcodeproj/
+│   └── project.pbxproj
+└── StbEmuTV/
+    ├── AppDelegate.swift              # Point d'entrée de l'app
+    ├── Info.plist                     # Configuration de l'app
+    ├── LaunchScreen.storyboard        # Écran de lancement
+    ├── Models/
+    │   ├── MediaProfile.swift        # Modèle de profil de source
+    │   ├── Channel.swift             # Modèle de chaîne
+    │   └── EPGProgram.swift          # Modèle de programme EPG
+    ├── Services/
+    │   ├── XtreamService.swift       # Client Xtream Codes
+    │   ├── StalkerService.swift      # Client Stalker MAG
+    │   ├── M3UService.swift          # Service M3U (URL + upload)
+    │   └── RemoteControlHandler.swift# Gestion télécommande Apple TV
+    ├── Player/
+    │   └── PlayerService.swift       # Service de lecture vidéo
+    ├── Extensions/
+    │   └── Extensions.swift          # Extensions utilitaires
+    └── Controllers/
+        ├── MainMenuViewController.swift    # Écran principal
+        ├── LoginViewController.swift       # Connexion aux sources
+        ├── TVPlayerViewController.swift    # Lecteur TV
+        ├── VideoPlayerViewController.swift # Lecteur VOD
+        ├── RadioPlayerViewController.swift # Lecteur radio
+        ├── EPGViewController.swift         # Guide des programmes
+        ├── SideMenuViewController.swift    # Menu latéral
+        ├── SettingsViewController.swift    # Paramètres
+        ├── AboutViewController.swift       # À propos
+        └── M3USettingsViewController.swift # Paramètres M3U (URL + upload)
+```
+
+## Dépendances
+
+- **MobileVLCKit** : Lecteur vidéo (https://github.com/videolan/MobileVLCKit)
+- **AVFoundation** : Lecture audio/vidéo native
+- **MediaPlayer** : Contrôles media
+- **CoreBluetooth** : Support Bluetooth (Apple TV Remote)
+- **Combine** : Programmation réactive (iOS 13+)
+
+## Licences
+
+- Code source : MIT License
+- MobileVLCKit : LGPL-2.1 (https://github.com/videolan/MobileVLCKit)
+
+## Changelog
+
+### v4.4.2
+- Ajout support Xtream Codes
+- Ajout support M3U (URL + upload fichier)
+- Support télécommande Apple TV avec boutons colorés
+- Catch-up TV
+- Guide EPG
+- Cast / AirPlay
+
+### v4.4.0
+- Support Stalker MAG
+- Lecteur TV en direct
+- Lecteur VOD
+- Lecteur radio
+
+## Credits
+
+- MobileVLCKit : VideoLAN (https://www.videolan.org/)
+- Apple Inc. : iOS SDK, UIKit, AVFoundation
