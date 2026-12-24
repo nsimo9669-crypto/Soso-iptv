@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Structure représentant un thème complet pour HAIZERIPTV.
+/// Structure représentant un thème complet pour MySTB.
 /// Deux thèmes sont disponibles :
 /// - .classic : thème par défaut, avec ses couleurs et sa police
 /// - .night : thème secondaire, avec apparence différente

@@ -241,7 +241,7 @@ struct LiveTVView: View {
             previewJob?.cancel()
             preview.stop()
         }
-        .onReceive(NotificationCenter.default.publisher(for: .haizerPlayerClosed)) { _ in
+        .onReceive(NotificationCenter.default.publisher(for: .mystbPlayerClosed)) { _ in
             // Retour du plein écran : l'aperçu reprend le son.
             preview.unmute()
         }

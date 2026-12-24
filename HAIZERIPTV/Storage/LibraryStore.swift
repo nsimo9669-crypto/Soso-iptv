@@ -61,7 +61,7 @@ struct LibraryData: Codable {
 @MainActor
 final class LibraryStore: ObservableObject {
 
-    private static let key = "haizer.library.v2"
+    private static let key = "mystb.library.v2"
     private static let maxRecents = 40
 
     @Published private(set) var data: LibraryData {
@@ -72,7 +72,7 @@ final class LibraryStore: ObservableObject {
         if let raw = UserDefaults.standard.data(forKey: Self.key),
            let decoded = try? JSONDecoder().decode(LibraryData.self, from: raw) {
             data = decoded
-        } else if let favourites = UserDefaults.standard.array(forKey: "haizer.favorites.v1") as? [String] {
+        } else if let favourites = UserDefaults.standard.array(forKey: "mystb.favorites.v1") as? [String] {
             var migrated = LibraryData()
             migrated.favorites = favourites
             data = migrated
@@ -95,7 +95,7 @@ final class LibraryStore: ObservableObject {
         // 5c : double sauvegarde iCloud cle-valeur, sans bloquer l'interface.
         // Desactivee par defaut (elle exige l'autorisation iCloud du profil).
         if UserDefaults.standard.bool(forKey: "icloudResume") {
-            NSUbiquitousKeyValueStore.default.set(raw, forKey: "haizer.library.v2")
+            NSUbiquitousKeyValueStore.default.set(raw, forKey: "mystb.library.v2")
         }
         // Relecture immédiate : une écriture refusée par tvOS passerait
         // sinon inaperçue jusqu'au prochain lancement.

@@ -36,7 +36,7 @@ struct LogEntry: Identifiable, Hashable, Codable {
 @MainActor
 final class LogStore: ObservableObject {
 
-    private static let key = "haizer.logs.v1"
+    private static let key = "mystb.logs.v1"
     private static let maxEntries = 80
 
     @Published private(set) var entries: [LogEntry] = []

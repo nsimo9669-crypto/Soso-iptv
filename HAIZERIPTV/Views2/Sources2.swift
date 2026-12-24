@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Gestion des sources HAIZER IPTV 2 — affichee dans la zone de contenu,
+/// Gestion des sources MySTB 2 — affichee dans la zone de contenu,
 /// donc au-dessus des tuiles.
 ///
 /// Tout est bouton natif : le bouton OK de la telecommande est traite par

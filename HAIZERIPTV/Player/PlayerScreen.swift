@@ -346,7 +346,7 @@ struct PlayerScreen: View {
             bandeauTask?.cancel()
             repriseTache?.cancel()
             model.stop()
-            NotificationCenter.default.post(name: .haizerPlayerClosed, object: nil)
+            NotificationCenter.default.post(name: .mystbPlayerClosed, object: nil)
         }
         .onChange(of: focusMenu) { _, _ in relancerFermetureAuto() }
         // Panneau fermé (Menu, OK, choix d'une piste) : on rend le focus à

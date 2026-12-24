@@ -21,7 +21,7 @@ final class ImageStore {
         let config = URLSessionConfiguration.default
         config.timeoutIntervalForRequest = 15
         config.requestCachePolicy = .returnCacheDataElseLoad
-        config.httpAdditionalHeaders = ["User-Agent": "HAIZER/2.4 tvOS"]
+        config.httpAdditionalHeaders = ["User-Agent": "MySTB/2.4 tvOS"]
         session = URLSession(configuration: config)
     }
 

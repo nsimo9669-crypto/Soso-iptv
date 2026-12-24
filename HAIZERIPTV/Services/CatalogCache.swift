@@ -45,7 +45,7 @@ enum CatalogCache {
     /// avant le résultat filtré ; sur une file concurrente, l'enregistrement du
     /// brut pouvait arriver après et effacer la signature du filtre, ce qui
     /// relançait un filtrage complet au démarrage suivant.
-    private static let writeQueue = DispatchQueue(label: "haizer.catalog.writes", qos: .utility)
+    private static let writeQueue = DispatchQueue(label: "mystb.catalog.writes", qos: .utility)
 
     /// Dernière erreur d'écriture, pour l'affichage à l'écran.
     private(set) static var lastWriteNote = "aucune ecriture"

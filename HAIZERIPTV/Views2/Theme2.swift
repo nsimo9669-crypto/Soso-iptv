@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Palette et metriques validees de HAIZER IPTV 2.
+/// Palette et metriques validees de MySTB 2.
 ///
 /// Reproduit la maquette validee : panneau de verre bleu pose juste
 /// au-dessus des tuiles, curseur cyan + liseré violet, accent or.

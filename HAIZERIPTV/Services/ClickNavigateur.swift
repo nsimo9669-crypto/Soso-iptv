@@ -13,7 +13,7 @@ final class ClickNavigateur {
 
     private let moteur = AVAudioEngine()
     private let lecteur = AVAudioPlayerNode()
-    private let file = DispatchQueue(label: "haizer.clic", qos: .userInteractive)
+    private let file = DispatchQueue(label: "mystb.clic", qos: .userInteractive)
     private var tampon: AVAudioPCMBuffer?
     private var enMarche = false
 

@@ -14,11 +14,11 @@ final class ParentalControl: ObservableObject {
 
     private let defaults = UserDefaults.standard
     private enum Keys {
-        static let enabled = "haizer.parental.enabled"
-        static let categories = "haizer.parental.categories"
-        static let items = "haizer.parental.items"
-        static let pinHash = "haizer.parental.pinhash"
-        static let pinSalt = "haizer.parental.pinsalt"
+        static let enabled = "mystb.parental.enabled"
+        static let categories = "mystb.parental.categories"
+        static let items = "mystb.parental.items"
+        static let pinHash = "mystb.parental.pinhash"
+        static let pinSalt = "mystb.parental.pinsalt"
     }
 
     @Published var enabled: Bool {

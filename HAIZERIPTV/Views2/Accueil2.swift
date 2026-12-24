@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Accueil HAIZER IPTV 2 — habillage MAG, moteur v1 inchangé.
+/// Accueil MySTB 2 — habillage MAG, moteur v1 inchangé.
 ///
 /// Disposition : barre de menu (SOURCES / RECHERCHE), contenu (7 lignes de
 /// categories, panneau INFO ou gestion des sources), puis les 4 tuiles photo.

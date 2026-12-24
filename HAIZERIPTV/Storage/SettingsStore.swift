@@ -47,8 +47,8 @@ struct AppSettings: Codable {
 @MainActor
 final class SettingsStore: ObservableObject {
 
-    private static let storageKey = "haizer.settings.v2"
-    private static let legacyKey = "haizer.settings.v1"
+    private static let storageKey = "mystb.settings.v2"
+    private static let legacyKey = "mystb.settings.v1"
 
     @Published var settings: AppSettings {
         didSet { persist() }
@@ -73,6 +73,10 @@ final class SettingsStore: ObservableObject {
             settings = migrated
         } else {
             settings = AppSettings()
+            // Premier lancement (télé sans clavier) : on injecte le compte
+            // XTREAM HIT embarqué pour qu'il soit actif immédiatement.
+            settings.sources = EmbeddedSources.firstLaunch()
+            settings.lastSourceID = settings.sources.first?.id
         }
     }
 

@@ -57,7 +57,7 @@ struct RootView: View {
     @State private var avancement: String? = nil
     /// 2.84 : contrôle parental (code PIN avant lecture d'un contenu verrouillé).
     @State private var pinDemande: MediaItem? = nil
-    /// 2.84 : lien profond haizer://channel/101 reçu avant la fin du chargement.
+    /// 2.84 : lien profond mystb://channel/101 reçu avant la fin du chargement.
     @State private var pendingURLChannel: Int? = nil
 
     var body: some View {
@@ -240,7 +240,7 @@ struct RootView: View {
         .overlay(alignment: .bottomLeading) {
             DebugOverlay()
         }
-        // 2.84 : raccourci haizer://channel/101.
+        // 2.84 : raccourci mystb://channel/101.
         .onOpenURL { url in gererURL(url) }
         .task {
             // 2c : au lancement, l'ordre affiche est celui du serveur.
@@ -252,7 +252,7 @@ struct RootView: View {
             player.log = log
             let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?"
             let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "?"
-            log.info("APP", "Demarrage HAIZER IPTV+ \(version) (build \(build)) - direct 1 requete, VOD par pages, recherche portail - diagnostic a l'ecran - tvOS AVPlayer + libVLC")
+            log.info("APP", "Demarrage MySTB \(version) (build \(build)) - direct 1 requete, VOD par pages, recherche portail - diagnostic a l'ecran - tvOS AVPlayer + libVLC")
             Diagnostics.shared.uiReady()
             await model.load(source: settings.activeSource, settings: settings.settings, startup: true)
             guard !didLaunch else { return }
@@ -474,9 +474,9 @@ struct RootView: View {
         play(channel)
     }
 
-    /// 2.84 : lien profond haizer://channel/101 (ou haizer://101).
+    /// 2.84 : lien profond mystb://channel/101 (ou mystb://101).
     private func gererURL(_ url: URL) {
-        guard url.scheme?.lowercased() == "haizer" else { return }
+        guard url.scheme?.lowercased() == "mystb" else { return }
         var texte = ""
         if let host = url.host, host.lowercased() == "channel" {
             texte = url.pathComponents.first(where: { $0 != "/" }) ?? ""

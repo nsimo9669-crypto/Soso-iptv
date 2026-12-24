@@ -36,11 +36,11 @@ struct StalkerService {
     /// évite de réessayer cinq adresses — et d'attendre un échec à chacune — à
     /// chaque démarrage de l'application.
     private static func storedString(_ key: String, for id: UUID) -> String? {
-        UserDefaults.standard.string(forKey: "haizer.stalker.\(key).\(id.uuidString)")
+        UserDefaults.standard.string(forKey: "mystb.stalker.\(key).\(id.uuidString)")
     }
 
     private static func store(_ value: String, as key: String, for id: UUID) {
-        UserDefaults.standard.set(value, forKey: "haizer.stalker.\(key).\(id.uuidString)")
+        UserDefaults.standard.set(value, forKey: "mystb.stalker.\(key).\(id.uuidString)")
     }
 
     static func knownEndpoint(for id: UUID) -> String? {
@@ -64,8 +64,8 @@ struct StalkerService {
     /// refait un handshake propre, sans renvoyer le jeton mort au portail.
     static func invaliderSession(pour id: UUID) {
         tokenCache[id] = nil
-        UserDefaults.standard.removeObject(forKey: "haizer.stalker.token.\(id.uuidString)")
-        UserDefaults.standard.removeObject(forKey: "haizer.stalker.tokenAt.\(id.uuidString)")
+        UserDefaults.standard.removeObject(forKey: "mystb.stalker.token.\(id.uuidString)")
+        UserDefaults.standard.removeObject(forKey: "mystb.stalker.tokenAt.\(id.uuidString)")
     }
 
     private static func remember(token: String, endpoint: String, for id: UUID) {
@@ -78,7 +78,7 @@ struct StalkerService {
         store(token, as: "token", for: id)
         store(endpoint, as: "endpoint", for: id)
         UserDefaults.standard.set(Date().timeIntervalSince1970,
-                                  forKey: "haizer.stalker.tokenAt.\(id.uuidString)")
+                                  forKey: "mystb.stalker.tokenAt.\(id.uuidString)")
     }
 
     // MARK: Adresses du portail
@@ -287,7 +287,7 @@ struct StalkerService {
             invaliderSession(pour: sourceID)
             return ""
         }
-        let at = UserDefaults.standard.double(forKey: "haizer.stalker.tokenAt.\(sourceID.uuidString)")
+        let at = UserDefaults.standard.double(forKey: "mystb.stalker.tokenAt.\(sourceID.uuidString)")
         guard at > 0, Date().timeIntervalSince1970 - at < seconds else {
             invaliderSession(pour: sourceID)
             return ""

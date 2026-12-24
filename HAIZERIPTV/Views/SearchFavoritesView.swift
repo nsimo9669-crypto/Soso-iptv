@@ -591,7 +591,7 @@ struct FavoritesView: View {
             previewJob?.cancel()
             preview.stop()
         }
-        .onReceive(NotificationCenter.default.publisher(for: .haizerPlayerClosed)) { _ in
+        .onReceive(NotificationCenter.default.publisher(for: .mystbPlayerClosed)) { _ in
             // Retour du plein écran : le petit aperçu reprend le son.
             preview.unmute()
         }

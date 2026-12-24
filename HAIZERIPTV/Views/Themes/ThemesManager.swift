@@ -22,11 +22,11 @@ final class ThemeManager: ObservableObject {
     // MARK: - Keys UserDefaults
 
     private enum Keys {
-        static let currentTheme = "haizer_current_theme"
-        static let presetsClassic = "haizer_presets_classic"
-        static let presetsNight = "haizer_presets_night"
-        static let presets = "haizer_presets"
-        static let switchCount = "haizer_theme_switch_count"
+        static let currentTheme = "mystb_current_theme"
+        static let presetsClassic = "mystb_presets_classic"
+        static let presetsNight = "mystb_presets_night"
+        static let presets = "mystb_presets"
+        static let switchCount = "mystb_theme_switch_count"
     }
 
     /// Clé UserDefaults du thème actif

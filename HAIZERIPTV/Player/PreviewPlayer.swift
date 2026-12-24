@@ -107,7 +107,7 @@ final class PreviewPlayer: ObservableObject {
 extension Notification.Name {
     /// Émis par `PlayerScreen` à la fermeture du plein écran : l'aperçu peut
     /// reprendre le son (sinon il resterait muet après un retour).
-    static let haizerPlayerClosed = Notification.Name("haizer.player.closed")
+    static let mystbPlayerClosed = Notification.Name("mystb.player.closed")
 }
 
 /// Surface d'aperçu, même rendu que le plein écran.

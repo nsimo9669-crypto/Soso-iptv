@@ -53,7 +53,7 @@ enum SubtitleService {
         guard let url else { throw SubtitleError.adresseInvalide }
         var request = URLRequest(url: url)
         request.timeoutInterval = 20
-        request.setValue("HAIZER IPTV+ v1.0", forHTTPHeaderField: "User-Agent")
+        request.setValue("MySTB v1.0", forHTTPHeaderField: "User-Agent")
         let (data, response) = try await URLSession.shared.data(for: request)
         if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
             throw SubtitleError.reseau("Téléchargement refusé (\(http.statusCode))")
@@ -79,7 +79,7 @@ enum SubtitleService {
         var request = URLRequest(url: url)
         request.timeoutInterval = 20
         request.setValue("TemporaryUserAgent", forHTTPHeaderField: "X-User-Agent")
-        request.setValue("HAIZER IPTV+ v1.0", forHTTPHeaderField: "User-Agent")
+        request.setValue("MySTB v1.0", forHTTPHeaderField: "User-Agent")
         let (data, response) = try await URLSession.shared.data(for: request)
         if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
             throw SubtitleError.reseau("OpenSubtitles a répondu \(http.statusCode)")
@@ -108,7 +108,7 @@ enum SubtitleService {
         var request = URLRequest(url: url)
         request.timeoutInterval = 25
         request.setValue("TemporaryUserAgent", forHTTPHeaderField: "X-User-Agent")
-        request.setValue("HAIZER IPTV+ v1.0", forHTTPHeaderField: "User-Agent")
+        request.setValue("MySTB v1.0", forHTTPHeaderField: "User-Agent")
         let (data, response) = try await URLSession.shared.data(for: request)
         if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
             throw SubtitleError.reseau("Téléchargement refusé (\(http.statusCode))")

@@ -1,4 +1,4 @@
-﻿import SwiftUI
+import SwiftUI
 import Combine
 
 /// Accueil — reproduction de la maquette « iptv » (Android TV) :
@@ -280,7 +280,7 @@ struct HomeHubView: View {
         let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?"
         let build = Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "?"
         let themeName = ThemeManager.shared.currentTheme.name
-        let switches = UserDefaults.standard.integer(forKey: "haizer_theme_switch_count")
+        let switches = UserDefaults.standard.integer(forKey: "mystb_theme_switch_count")
         return "v\(version) · build \(build) — Thème: \(themeName) · T\(switches)"
     }
 

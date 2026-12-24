@@ -9,7 +9,7 @@ enum Http {
         config.timeoutIntervalForRequest = 60
         config.timeoutIntervalForResource = 180
         config.httpAdditionalHeaders = [
-            "User-Agent": "Mozilla/5.0 (AppleTV; tvOS) HAIZER/2.0",
+            "User-Agent": "Mozilla/5.0 (AppleTV; tvOS) MySTB/2.0",
             "Accept": "*/*"
         ]
         config.requestCachePolicy = .reloadIgnoringLocalCacheData
