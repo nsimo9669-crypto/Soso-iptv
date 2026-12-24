@@ -15,10 +15,16 @@ targets:
       path: Resources/Info.plist
       properties:
         CFBundleDisplayName: StbEmuTV
+        CFBundleName: StbEmuTV
         CFBundleShortVersionString: "4.4.2"
         CFBundleVersion: "20918.7"
         LSRequiresIPhoneOS: true
         UIUserInterfaceStyle: Dark
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true
-        UIBackgroundModes: [audio, remote-notification]
+        UIBackgroundModes:
+          - audio
+          - remote-notification
+        NSBluetoothAlwaysUsageDescription: "TV Player required play audio via bluetooth"
+        NSLocalNetworkUsageDescription: "StbEmuTV uses the local network to discover Cast-enabled devices on your WiFi network."
+        NSMicrophoneUsageDescription: "TV Player required get audio command"
