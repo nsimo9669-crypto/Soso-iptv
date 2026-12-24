@@ -1,0 +1,30 @@
+name: MySTB
+options:
+  bundleIdPrefix: com.mystb
+settings:
+  base:
+    TVOS_DEPLOYMENT_TARGET: "15.0"
+targets:
+  StbEmuTV:
+    type: application
+    platform: tvOS
+    deploymentTarget: "15.0"
+    sources: [Sources]
+    resources: [Resources]
+    info:
+      path: Resources/Info.plist
+      properties:
+        CFBundleDisplayname: MySTB
+        CFBundlename: MySTB
+        CFBundleShortVersionString: "4.4.2"
+        CFBundleVersion: "20918.7"
+        LSRequiresIPhoneOS: true
+        UIUserInterfaceStyle: Dark
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoads: true
+        UIBackgroundModes:
+          - audio
+          - remote-notification
+        NSBluetoothAlwaysUsageDescription: "TV Player required play audio via bluetooth"
+        NSLocalNetworkUsageDescription: "StbEmuTV uses the local network to discover Cast-enabled devices on your WiFi network."
+        NSMicrophoneUsageDescription: "TV Player required get audio command"
