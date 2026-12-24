@@ -18,17 +18,37 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      # tvOS n'utilise pas un AppIcon.appiconset pour l'icone de l'ecran
-      # d'accueil : il lui faut un jeu d'images en couches (.brandassets), sinon
-      # le systeme affiche un carre blanc. Les PNG existent deja dans
-      # AppIcon.appiconset : on les recopie dans les couches juste avant la
-      # compilation (inutile de versionner deux fois les memes binaires).
-      - name: Prepare tvOS layered app icon
+      - name: Detecter le type de projet
+        id: detect
         run: |
           set -euo pipefail
-          CAT="MySTB/Assets.xcassets"
-          SRC="$CAT/AppIcon.appiconset"
+          if [ -f project.yml ]; then
+            echo "kind=xcodegen" >> "$GITHUB_OUTPUT"
+            echo "Projet XcodeGen (project.yml present)"
+          else
+            echo "kind=xcodeproj" >> "$GITHUB_OUTPUT"
+            echo "Projet Xcode classique (.xcodeproj)"
+          fi
+          ls -la
+
+      - name: Installer XcodeGen
+        if: steps.detect.outputs.kind == 'xcodegen'
+        run: brew install xcodegen
+
+      - name: Generer le projet Xcode
+        if: steps.detect.outputs.kind == 'xcodegen'
+        run: xcodegen generate
+
+      # Icone tvOS en couches (BrandAssets) : les PNG existent deja dans
+      # AppIcon.appiconset, on les recopie dans les couches avant compilation.
+      - name: Preparer l'icone tvOS (BrandAssets)
+        run: |
+          set -euo pipefail
+          CAT=$(ls -d */Assets.xcassets 2>/dev/null | head -1 || true)
+          if [ -z "$CAT" ]; then echo "Pas de catalogue d'assets"; exit 0; fi
           BA="$CAT/BrandAssets.brandassets"
+          if [ ! -d "$BA" ]; then echo "Pas de BrandAssets (projet iOS)"; exit 0; fi
+          SRC="$CAT/AppIcon.appiconset"
           HS="$BA/HomeScreen.imagestack"
           AS="$BA/AppStore.imagestack"
           mkdir -p "$HS/Back.imagestacklayer/Content.imageset" \
@@ -36,81 +56,99 @@ jobs:
                    "$HS/Front.imagestacklayer/Content.imageset" \
                    "$AS/AppStore.imagestacklayer/Content.imageset" \
                    "$AS/AppStoreBack.imagestacklayer/Content.imageset"
-          for L in Back Middle Front; do
-            cp "$SRC/App Icon - Home Screen - 800x480.png" "$HS/$L.imagestacklayer/Content.imageset/$L@2x.png"
-          done
-          cp "$SRC/App Icon - App Store - 1280x768.png"  "$AS/AppStore.imagestacklayer/Content.imageset/AppStore-1280x768.png"
-          cp "$SRC/App Icon - App Store - 2560x1536.png" "$AS/AppStore.imagestacklayer/Content.imageset/AppStore-2560x1536.png"
-          # Deuxieme couche obligatoire de l'imagestack AppStore : les tailles
-          # doivent correspondre a celles declarees dans Content.imageset, sinon
-          # actool refuse le jeu d'images.
-          cp "$SRC/App Icon - App Store - 1280x768.png"  "$AS/AppStoreBack.imagestacklayer/Content.imageset/AppStoreBack-1280x768.png"
-          cp "$SRC/App Icon - App Store - 2560x1536.png" "$AS/AppStoreBack.imagestacklayer/Content.imageset/AppStoreBack-2560x1536.png"
+          HOME_PNG=$(ls "$SRC"/*800x480*.png 2>/dev/null | head -1 || true)
+          APP1=$(ls "$SRC"/*1280x768*.png 2>/dev/null | head -1 || true)
+          APP2=$(ls "$SRC"/*2560x1536*.png 2>/dev/null | head -1 || true)
+          if [ -n "$HOME_PNG" ]; then
+            for L in Back Middle Front; do
+              cp "$HOME_PNG" "$HS/$L.imagestacklayer/Content.imageset/$L@2x.png"
+            done
+          fi
+          if [ -n "$APP1" ]; then
+            cp "$APP1" "$AS/AppStore.imagestacklayer/Content.imageset/AppStore-1280x768.png"
+            cp "$APP1" "$AS/AppStoreBack.imagestacklayer/Content.imageset/AppStoreBack-1280x768.png"
+          fi
+          if [ -n "$APP2" ]; then
+            cp "$APP2" "$AS/AppStore.imagestacklayer/Content.imageset/AppStore-2560x1536.png"
+            cp "$APP2" "$AS/AppStoreBack.imagestacklayer/Content.imageset/AppStoreBack-2560x1536.png"
+          fi
           find "$BA" -type f | sort
 
-      - name: Show toolchain
-        run: |
-          xcodebuild -version
-          xcodebuild -showsdks | grep -i tvos || true
-
-      - name: Install XcodeGen
-        run: brew install xcodegen
-
-      - name: Generate Xcode project
-        run: xcodegen generate
-
-      # libVLC (TVVLCKit) apporte les décodeurs que l'Apple TV n'a pas :
-      # Matroska (.mkv), AVI, WMV, FLV. Sans lui, ces films restent noirs.
-      # L'étape ne bloque pas la compilation : si le paquet libVLC ne peut pas
-      # être récupéré, l'application se compile quand même en AVPlayer seul et
-      # l'IPA est produite (le reste des correctifs est conservé).
-      - name: Install CocoaPods dependencies (libVLC)
+      # libVLC (TVVLCKit / MobileVLCKit) apporte les decodeurs que l'Apple TV
+      # n'a pas. L'etape ne bloque pas la compilation : si le paquet ne peut pas
+      # etre recupere, l'application se compile quand meme en AVPlayer seul.
+      - name: Installer les dependances CocoaPods (libVLC)
         id: pods
         continue-on-error: true
         run: |
-          pod --version
-          pod install --repo-update || pod install
-          ls -la
+          if [ -f Podfile ]; then
+            pod --version
+            pod install --repo-update || pod install
+          else
+            echo "Pas de Podfile : etape ignoree"
+          fi
 
-      - name: Build (unsigned, tvOS arm64)
+      - name: Detecter SDK, workspace et scheme
+        id: proj
+        run: |
+          set -euo pipefail
+          WS=$(ls -d *.xcworkspace 2>/dev/null | head -1 || true)
+          XCP=$(find . -maxdepth 2 -name '*.xcodeproj' -not -path './Pods/*' | head -1)
+          echo "xcodeproj=$XCP workspace=$WS"
+          if [ -n "$WS" ]; then
+            ARGS="-workspace $WS"
+            LIST=$(xcodebuild -list -json -workspace "$WS")
+          else
+            ARGS="-project $XCP"
+            LIST=$(xcodebuild -list -json -project "$XCP")
+          fi
+          SDKROOT=$(grep -m1 -o 'SDKROOT = [a-zA-Z]*' "$XCP/project.pbxproj" | awk '{print $3}' || true)
+          case "$SDKROOT" in
+            appletvos*) SDK=tvos; PLAT=tvOS ;;
+            *) SDK=iphoneos; PLAT=iOS ;;
+          esac
+          SCHEME=$(printf '%s' "$LIST" | python3 -c 'import sys,json; d=json.load(sys.stdin); x=d.get("workspace") or d.get("project"); s=[n for n in x.get("schemes",[]) if not n.startswith("Pods")]; print(s[0])')
+          echo "SDK=$SDK PLAT=$PLAT SCHEME=$SCHEME ARGS=$ARGS"
+          {
+            echo "sdk=$SDK"
+            echo "plat=$PLAT"
+            echo "scheme=$SCHEME"
+            echo "args=$ARGS"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Compiler (non signe)
+        env:
+          ARGS: ${{ steps.proj.outputs.args }}
+          SCHEME: ${{ steps.proj.outputs.scheme }}
+          SDK: ${{ steps.proj.outputs.sdk }}
+          PLAT: ${{ steps.proj.outputs.plat }}
         run: |
           set -o pipefail
-          if [ -d MySTB.xcworkspace ]; then
-            echo "libVLC inclus : compilation du workspace"
-            TARGET="-workspace MySTB.xcworkspace"
-          else
-            echo "libVLC absent : compilation du projet seul (AVPlayer)"
-            TARGET="-project MySTB.xcodeproj"
-          fi
-          xcodebuild $TARGET \
-            -scheme MySTB \
-            -sdk appletvos \
-            -configuration Release \
-            -destination 'generic/platform=tvOS' \
-            -derivedDataPath build \
-            CODE_SIGNING_ALLOWED=NO \
-            CODE_SIGNING_REQUIRED=NO \
-            CODE_SIGN_IDENTITY="" \
-            build | tee build.log
+          echo "xcodebuild $ARGS -scheme $SCHEME -sdk $SDK -destination generic/platform=$PLAT"
+          xcodebuild $ARGS -scheme "$SCHEME" -sdk "$SDK" -configuration Release -destination "generic/platform=$PLAT" -derivedDataPath build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build 2>&1 | tee build.log
 
-      - name: Package unsigned IPA
+      - name: Empaqueter l'IPA non signee
         run: |
-          APP_PATH="build/Build/Products/Release-appletvos/MySTB.app"
-          ls -la "$APP_PATH"
-          rm -rf Payload MySTBPLUS-tvOS-unsigned.ipa
+          set -euo pipefail
+          APP=$(find build/Build/Products -maxdepth 2 -type d -name '*.app' | grep '/Release-' | head -1)
+          echo "APP=$APP"
+          NAME=$(basename "$APP" .app)
+          rm -rf Payload "${NAME}-unsigned.ipa"
           mkdir -p Payload
-          cp -R "$APP_PATH" Payload/
-          zip -qry MySTBPLUS-tvOS-unsigned.ipa Payload
-          ls -lh MySTBPLUS-tvOS-unsigned.ipa
+          cp -R "$APP" Payload/
+          zip -qry "${NAME}-unsigned.ipa" Payload
+          ls -lh "${NAME}-unsigned.ipa"
+          echo "APPNAME=$NAME" >> "$GITHUB_ENV"
+          echo "IPAFILE=${NAME}-unsigned.ipa" >> "$GITHUB_ENV"
 
-      - name: Upload IPA
+      - name: Publier l'IPA
         uses: actions/upload-artifact@v4
         with:
-          name: MySTBPLUS-tvOS-unsigned
-          path: MySTBPLUS-tvOS-unsigned.ipa
+          name: ${{ env.APPNAME }}-unsigned
+          path: ${{ env.IPAFILE }}
           if-no-files-found: error
 
-      - name: Upload build log
+      - name: Publier le journal de compilation
         if: always()
         uses: actions/upload-artifact@v4
         with:
