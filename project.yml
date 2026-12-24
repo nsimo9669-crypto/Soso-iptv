@@ -17,3 +17,8 @@ targets:
         CFBundleDisplayName: StbEmuTV
         CFBundleShortVersionString: "4.4.2"
         CFBundleVersion: "20918.7"
+        LSRequiresIPhoneOS: true
+        UIUserInterfaceStyle: Dark
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoads: true
+        UIBackgroundModes: [audio, remote-notification]
