@@ -1,61 +1,109 @@
-# HAIZER IPTV — tvOS 1.2
+# StbEmuTV — Intégration XTREAM + M3U
 
-Lecteur IPTV pour Apple TV, compilé sans Mac via GitHub Actions, installé sans câble via Sideloadly.
+Projet complet d'extension **XTREAM** et import de playlist **M3U** pour StbEmuTV-Pro 4.4.2.
+Généré pour intégration dans le projet Xcode source de StbEmuTV.
 
-## Fonctions
+---
 
-- **Xtream Codes** : serveur + utilisateur + mot de passe, catégories live, flux HLS ou TS.
-- **Playlist M3U / M3U8** : parsing `#EXTINF`, `group-title`, `tvg-logo`, `#EXTGRP`.
-- **Stalker Portal (MAG / Ministra)** : handshake, token, genres, chaînes, création de lien à la lecture.
-- **Télécommande entièrement réaffectable** : 11 boutons physiques × 20 actions (zapping, avance, volume, OSD, zapping plein écran, réglages, retour…).
-- **Options générales** : format de flux, durée de l'OSD, logos, inversion haut/bas, reprise sur la dernière chaîne, réinitialisation des touches.
-- **Zapping plein écran** avec la chaîne en cours mise en avant.
-
-## Chaîne de fabrication (0 €)
+## 1. Ce que contient ce dossier
 
 ```
-projet  →  GitHub Actions (runner macOS Apple Silicon)  →  HAIZERIPTV-tvOS-unsigned.ipa
-        →  PC Windows + Sideloadly  →  Apple TV (Wi-Fi)
+StbEmuTV-XTREAM/
+├── README.md                 ← ce fichier
+├── Info.plist                ← Info.plist augmenté (clés XTREAM + scheme m3u)
+├── Sources/
+│   ├── XTREAM/
+│   │   ├── XTREAMModels.swift      Modèles (compte, canal, VOD, série, EPG)
+│   │   ├── XTREAMClient.swift      Client API portal (get_user_info, live, vod, series, epg, m3u)
+│   │   ├── M3UParser.swift         Parseur playlist M3U / M3U+ / #EXTM3U
+│   │   ├── ChannelBridge.swift     Mapping M3U/XTREAM -> modèle interne
+│   │   ├── XTREAMProfile.swift     Gestion du profil + credentials embarqués
+│   │   └── ProfileManager.swift    Persistance sécurisée (Keychain + UserDefaults)
+│   ├── UI/
+│   │   ├── XTREAMLoginViewController.swift  Écran de connexion (portal/identifiants)
+│   │   ├── ChannelListViewController.swift  Grille/liste de chaînes, VOD, séries
+│   │   └── M3UImportViewController.swift    Import d'une playlist M3U (URL ou fichier)
+│   └── AppDelegate+XTREAM.swift    Deep-link stbemu:// + xtream:// + m3u, auto-chargement
+└── BuildScripts/
+    ├── inject_xtream.sh            Génère le plist de profil embarqué
+    └── repackage_ipa.sh            Re-sign et re-emballe en .ipa (sideloading)
 ```
 
-### 1. Compiler
-
-```bash
-git init && git add . && git commit -m "HAIZER IPTV 1.2"
-gh repo create HAIZERIPTV --public --source=. --remote=origin --push
-gh workflow run build-ipa.yml
-gh run watch
-```
-
-L'artifact `HAIZERIPTV-tvOS-unsigned` contient `HAIZERIPTV-tvOS-unsigned.ipa`.
-
-### 2. Installer
-
-1. Apple TV : _Réglages → Télécommandes et appareils → Télécommande App et appareils_ → mode appairage.
-2. Sideloadly → **Pair** → saisir le code à 6 chiffres.
-3. Charger l'`.ipa`, Apple ID **dédié**, **Start**.
-
-### 3. Signature
-
-Compte Apple gratuit = signature valable **7 jours**. Pour éviter la réinstallation manuelle :
-`atvloadly` (gratuit, open source, Windows) re-signe automatiquement tant que le PC reste allumé.
-
-## Structure
+## 2. Credentials XTREAM (embarqués)
 
 ```
-project.yml                     # spec XcodeGen (le .xcodeproj est généré)
-.github/workflows/build-ipa.yml # compilation + packaging IPA
-HAIZERIPTV/
-  App/          point d'entrée, navigation
-  Models/       chaînes, sources, télécommande
-  Services/     Xtream, M3U, Stalker
-  Storage/      réglages persistés, bibliothèque
-  Player/       AVPlayer, OSD, zapping
-  Views/        accueil, chaînes, sources, réglages, télécommande
+PORTAL : http://dhplus21.vip:80
+USER   : mo.emad777
+PASS   : 487152444
+EXP    : 08/06/2027  (TZ Africa/Cairo)
+M3U    : http://dhplus21.vip:80/get.php?username=mo.emad777&password=487152444&type=m3u_plus
 ```
 
-## Notes techniques
+Ces valeurs sont dans `Sources/XTREAM/XTREAMProfile.swift`. L'app tente un
+auto-connect à chaque lancement si un profil est marqué *auto-login*.
 
-- Cible tvOS 17.0, SwiftUI, arm64 uniquement.
-- `NSAllowsArbitraryLoads` activé : beaucoup de serveurs IPTV sont en HTTP simple.
-- Aucun paiement, aucun achat intégré, aucune télémétrie.
+## 3. Intégration dans le projet Xcode (chemin source)
+
+Prérequis : **le projet source Xcode original de StbEmuTV** (`.xcodeproj`).
+Un IPA ne contient pas le code source Swift, seulement le binaire compilé :
+c'est la raison pour laquelle cette extension se compile dans le projet source,
+et non à partir de l'IPA seul.
+
+1. Ouvrir le projet Xcode original de StbEmuTV.
+2. **Glisser** le dossier `Sources/` (XTREAM + UI + AppDelegate+XTREAM) dans la cible, cocher *Copy items if needed* et *Add to target : StbEmuTV*.
+3. **Remplacer** l'`Info.plist` de la cible par celui fourni (`Info.plist`) — il reprend le contenu d'origine et y ajoute :
+   - le dictionnaire `XTREAMConfiguration`,
+   - le URL scheme `xtream` (deep-link),
+   - l'handler `m3u` / `m3u_plus`.
+4. Dans `AppDelegate.swift`, ajouter (le fichier `AppDelegate+XTREAM.swift` le fait via une extension + une ligne à appeler) :
+   ```swift
+   // dans application(_:didFinishLaunchingWithOptions:)
+   XTREAMProfile.shared.bootstrapIfNeeded()
+   ```
+5. Brancher l'UI : instancier `XTREAMLoginViewController` depuis l'écran de réglages,
+   ou laisser l'auto-login remplir `ChannelListViewController`.
+6. Le flux de lecture utilise **le player existant de l'app** (FFmpeg / MobileVLCKit) :
+   `ChannelBridge.playableStreamURL(for:)` retourne l'URL TS/HLS à passer au décodeur.
+
+## 4. Chemin sideloading (sans le projet source)
+
+Si tu n'as que l'IPA et pas le projet source : tu **ne peux pas** recompiler le binaire
+principal depuis l'IPA (Mach-O compilé, pas de Swift source). Ce qui est faisable sans
+le source c'est de :
+- prendre l'app extraite `Payload/StalkerTV.app`,
+- remplacer son `Info.plist` par celui fourni,
+- re-signer avec ta chaîne de certification,
+- re-emballer en `.ipa`.
+
+Mais la *fonctionnalité* XTREAM (fetch M3U, rendu des chaînes) exige que le code Swift
+soit compilé DANS le binaire principal → donc **le projet source est requis** pour la
+partie logicielle. Le re-signing (BuildScripts) sert seulement à distribuer une fois le
+binaire recompilé prêt.
+
+```
+./BuildScripts/repackage_ipa.sh /chemin/StbEmuTV.app
+# -> StbEmuTV-XTREAM.ipa
+```
+
+## 5. Surface API XTREAM utilisée (implémentée dans XTREAMClient)
+
+| Ressource        | Endpoint                                                        |
+|------------------|-----------------------------------------------------------------|
+| Compte           | `portal_api.php?username=U&password=P&action=get_user_info`     |
+| Chaînes live     | `player_api.php?username=U&password=P&action=get_live_channels` |
+| Catalog VOD      | `player_api.php?username=U&password=P&action=get_vod_catalog`   |
+| Séries           | `player_api.php?username=U&password=P&action=get_series`        |
+| EPG              | `portal_api.php?username=U&password=P&action=get_short_epg`     |
+| M3U+             | `get.php?username=U&password=P&type=m3u_plus`                   |
+| Stream live      | `live/U/P/<id>.ts`  (ou `.m3u8` / `.mp4`)                       |
+| Stream VOD       | `vod/U/P/<id>/<id2>.<ext>`                                     |
+
+## 6. Notes
+
+- `NSAllowsArbitraryLoads` = true est déjà actif (chargement HTTP non-https du portal).
+- `stbemu://` scheme d'origine conservé. Nouveau scheme `xtream://` + import `m3u`.
+- Les credentials sont embarqués pour un usage immédiat ; `ProfileManager` permet
+  l'ajout de profils multiples depuis l'UI (clé Keychain pour le mot de passe).
+- Respecte les licences de l'app d'origine (FFmpeg LGPL, Firebase, Apache 2.0 — cf. ack.txt).
+
+_Généré par Abyss — 2026-12-24._
