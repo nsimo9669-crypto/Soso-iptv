@@ -220,7 +220,6 @@ final class Lecteur: NSObject, ObservableObject {
             avPlayer.currentItem?.videoComposition = nil // Nettoyage
         }
         avPlayer.allowsExternalPlayback = true
-        avPlayer.usesExternalPlaybackWhileExternalDisplayIsActive = true
         // Forçage de la priorité maximale sur la couche de décodage graphique
         avPlayer.audiovisualBackgroundPlaybackPolicy = .continuesIfPossible
         
