@@ -1,30 +1,47 @@
-name: MySTB
+name: StbEmuTV
 options:
-  bundleIdPrefix: com.mystb
+  bundleIdPrefix: com.scane
+  createIntermediateGroups: true
+  deploymentTarget:
+    tvOS: "15.0"
 settings:
   base:
-    TVOS_DEPLOYMENT_TARGET: "15.0"
+    SWIFT_VERSION: "5.0"
+    CODE_SIGNING_ALLOWED: "NO"
+    CODE_SIGNING_REQUIRED: "NO"
+    CODE_SIGN_IDENTITY: ""
 targets:
   StbEmuTV:
     type: application
     platform: tvOS
     deploymentTarget: "15.0"
-    sources: [Sources]
-    resources: [Resources]
+    sources:
+      - path: StbEmuTV
     info:
-      path: Resources/Info.plist
+      path: StbEmuTV/Info.plist
       properties:
-        CFBundleDisplayname: MySTB
-        CFBundlename: MySTB
-        CFBundleShortVersionString: "4.4.2"
-        CFBundleVersion: "20918.7"
-        LSRequiresIPhoneOS: true
+        CFBundleDisplayName: StbEmuTV
+        CFBundleShortVersionString: "1.0"
+        CFBundleVersion: "1"
         UIUserInterfaceStyle: Dark
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true
-        UIBackgroundModes:
-          - audio
-          - remote-notification
-        NSBluetoothAlwaysUsageDescription: "TV Player required play audio via bluetooth"
-        NSLocalNetworkUsageDescription: "StbEmuTV uses the local network to discover Cast-enabled devices on your WiFi network."
-        NSMicrophoneUsageDescription: "TV Player required get audio command"
+        UIAppFonts:
+          - Arlon-SemiBold.ttf
+        UILaunchScreen: {}
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.scane.stbemutv
+        PRODUCT_NAME: StbEmuTV
+        TARGETED_DEVICE_FAMILY: "3"
+        GENERATE_INFOPLIST_FILE: "NO"
+        INFOPLIST_FILE: StbEmuTV/Info.plist
+schemes:
+  StbEmuTV:
+    build:
+      targets:
+        StbEmuTV: all
+    run:
+      config: Release
+    archive:
+      config: Release
