@@ -162,7 +162,11 @@ struct PlayerView: View {
         repriseDialog = false
         dialogFocus = nil
         lancerFlux()
-        showOsdTemporarily(seconds: 5)
+        showOsdTemporarily(seconds: dureeOsd())
+    }
+
+    private func dureeOsd() -> Double {
+        Double(max(3, min(7, app.settings.osdHide)))
     }
 
     // MARK: Bandeau moderne (calqué sur la maquette, sans message de chargement)
@@ -558,7 +562,7 @@ struct PlayerView: View {
         } else {
             if let ch = currentChannel { app.loadEpgIfNeeded(ch) }
             menuSel = -1
-            showOsdTemporarily(seconds: 10)
+            showOsdTemporarily(seconds: max(10, dureeOsd()))
         }
     }
 

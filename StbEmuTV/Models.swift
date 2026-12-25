@@ -95,6 +95,29 @@ struct AppSettings: Codable, Equatable {
     var buffer: String = "normal"
     var hardwareDecode: Bool = true
     var adultFilter: Bool = false
+    /// Disparition automatique du bandeau d'infos (secondes).
+    var osdHide: Int = 5
+    /// Affichage de l'horloge en haut à droite.
+    var clockShow: Bool = true
+
+    init() {}
+
+    /// Décodage tolérant : les réglages ajoutés plus tard gardent leur valeur
+    /// par défaut sur une sauvegarde plus ancienne.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        audioLanguage = try c.decodeIfPresent(String.self, forKey: .audioLanguage) ?? "original"
+        subtitles = try c.decodeIfPresent(String.self, forKey: .subtitles) ?? "off"
+        aspect = try c.decodeIfPresent(String.self, forKey: .aspect) ?? "auto"
+        picture = try c.decodeIfPresent(String.self, forKey: .picture) ?? "standard"
+        buffer = try c.decodeIfPresent(String.self, forKey: .buffer) ?? "normal"
+        hardwareDecode = try c.decodeIfPresent(Bool.self, forKey: .hardwareDecode) ?? true
+        adultFilter = try c.decodeIfPresent(Bool.self, forKey: .adultFilter) ?? false
+        osdHide = try c.decodeIfPresent(Int.self, forKey: .osdHide) ?? 5
+        clockShow = try c.decodeIfPresent(Bool.self, forKey: .clockShow) ?? true
+    }
+
+    static let osdChoices: [(String, String)] = [("3", "3"), ("5", "5"), ("7", "7")]
 
     static let audioChoices: [(String, String)] = [
         ("original", "ORIGINALE"), ("fr", "FRANÇAIS"), ("en", "ANGLAIS"), ("ar", "ARABE"), ("es", "ESPAGNOL")
@@ -139,6 +162,15 @@ struct AppSettings: Codable, Equatable {
     var bufferLabel: String { AppSettings.label(AppSettings.bufferChoices, buffer) }
     var hardwareLabel: String { hardwareDecode ? "OUI" : "NON" }
     var adultLabel: String { adultFilter ? "OUI" : "NON" }
+    var osdLabel: String { "\(osdHide)" }
+    var clockLabel: String { clockShow ? "AFFICHER" : "MASQUER" }
+}
+
+/// Contenu de la sauvegarde des portails (menu BACKUP).
+struct PortalBackup: Codable {
+    var savedAt: Double
+    var sources: [Source]
+    var active: String
 }
 
 struct Profile: Identifiable, Codable, Equatable {

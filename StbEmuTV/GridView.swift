@@ -15,6 +15,7 @@ struct GridView: View {
     @State private var showSearch = false
     @State private var detailItem: CatalogItem? = nil
     @State private var son: Bool = false
+    @State private var accelerateur = Accelerateur()
 
     enum ViewMode { case grid, list }
     enum Area { case list, tools }
@@ -316,6 +317,7 @@ struct GridView: View {
         let count = items.count
         switch dir {
         case .left:
+            accelerateur.reset()
             if area == .tools {
                 toolIdx = (toolIdx - 1 + toolCount) % toolCount
             } else if viewMode == .grid && sel % cols != 0 {
@@ -325,6 +327,7 @@ struct GridView: View {
                 toolIdx = 0
             }
         case .right:
+            accelerateur.reset()
             if area == .tools {
                 area = .list
             } else if viewMode == .grid && sel % cols != cols - 1 && sel + 1 < count {
@@ -336,17 +339,21 @@ struct GridView: View {
             if area == .tools {
                 toolIdx = (toolIdx - 1 + toolCount) % toolCount
             } else if viewMode == .grid {
-                if sel - cols >= 0 { selectIndex(sel - cols) }
+                let pas = accelerateur.pas(dir)
+                if sel - cols * pas >= 0 { selectIndex(sel - cols * pas) }
             } else {
-                selectIndex(sel - 1)
+                let pas = accelerateur.pas(dir)
+                selectIndex(sel - pas)
             }
         case .down:
             if area == .tools {
                 toolIdx = (toolIdx + 1) % toolCount
             } else if viewMode == .grid {
-                if sel + cols < count { selectIndex(sel + cols) }
+                let pas = accelerateur.pas(dir)
+                if sel + cols * pas < count { selectIndex(sel + cols * pas) }
             } else {
-                selectIndex(sel + 1)
+                let pas = accelerateur.pas(dir)
+                selectIndex(sel + pas)
             }
         default:
             break

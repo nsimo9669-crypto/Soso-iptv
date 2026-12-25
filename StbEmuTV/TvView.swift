@@ -18,6 +18,7 @@ struct TvView: View {
     @State private var epgTask: Task<Void, Never>? = nil
 
     @State private var son: Bool = false
+    @State private var accelerateur = Accelerateur()
 
     enum Mode { case cats, channels }
     enum Area { case list, tools }
@@ -453,6 +454,7 @@ struct TvView: View {
         let toolCount = tools.count
         switch dir {
         case .left:
+            accelerateur.reset()
             if area == .list {
                 area = .tools
                 toolIdx = 0
@@ -460,6 +462,7 @@ struct TvView: View {
                 toolIdx = (toolIdx - 1 + toolCount) % toolCount
             }
         case .right:
+            accelerateur.reset()
             if area == .tools {
                 area = .list
             } else if mode == .channels {
@@ -478,7 +481,8 @@ struct TvView: View {
             if area == .tools {
                 toolIdx = (toolIdx - 1 + toolCount) % toolCount
             } else {
-                sel = max(0, sel - 1)
+                let pas = accelerateur.pas(dir)
+                sel = max(0, sel - pas)
                 area = .list
                 refreshSelection()
             }
@@ -486,7 +490,8 @@ struct TvView: View {
             if area == .tools {
                 toolIdx = (toolIdx + 1) % toolCount
             } else {
-                sel = min(max(0, listCount - 1), sel + 1)
+                let pas = accelerateur.pas(dir)
+                sel = min(max(0, listCount - 1), sel + pas)
                 area = .list
                 refreshSelection()
             }

@@ -26,7 +26,9 @@ struct RootView: View {
                 BgView()
                     .frame(width: 1920, height: 1080)
                 screen
-                ClockView()
+                if app.settings.clockShow {
+                    ClockView()
+                }
                 Text("30702.3.18")
                     .font(.system(size: 19.5, weight: .semibold))
                     .foregroundColor(.white.opacity(0.42))
@@ -64,6 +66,16 @@ struct RootView: View {
             SourcesOptionsView()
         case .sourceMenu(let id):
             SourceMenuView(sourceId: id)
+        case .portals:
+            PortalsView()
+        case .favGenres:
+            GenresPickerView(mode: "fav")
+        case .deleteGenres:
+            GenresPickerView(mode: "del")
+        case .settings:
+            SettingsView()
+        case .backup:
+            BackupView()
         }
     }
 }

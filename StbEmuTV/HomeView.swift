@@ -5,6 +5,9 @@ struct HomeView: View {
     @EnvironmentObject var app: AppModel
     @State private var son: Bool = false
     @State private var selRow: Int = 0
+    @State private var sidebar: Bool = false
+    @State private var sideIdx: Int = 0
+    @State private var accelerateur = Accelerateur()
 
     private var rows: [HomeRow] { app.homeRows() }
 
@@ -25,11 +28,14 @@ struct HomeView: View {
                     .offset(x: 615, y: 1080 - 110)
             }
             tabBar
+            if sidebar { sidebarPanel }
         }
         .frame(width: 1920, height: 1080, alignment: .topLeading)
         .navigationSonore(alternance: son, menu: menuActions, onSelect: activateSelected,
                           onMove: { dir in move(dir) })
-        .onExitCommand { app.back() }
+        .onExitCommand {
+            if sidebar { sidebar = false } else { sidebar = true; sideIdx = 0 }
+        }
         .onAppear {
             clampSel()
         }
@@ -162,16 +168,29 @@ struct HomeView: View {
     // MARK: navigation télécommande
 
     private func move(_ dir: MoveCommandDirection) {
+        if sidebar {
+            switch dir {
+            case .up: sideIdx = max(0, sideIdx - 1)
+            case .down: sideIdx = min(sideItems.count - 1, sideIdx + 1)
+            case .left, .right: sidebar = false
+            default: break
+            }
+            return
+        }
         let count = rows.count
         switch dir {
         case .left:
+            accelerateur.reset()
             switchSection(-1)
         case .right:
+            accelerateur.reset()
             switchSection(1)
         case .up:
-            selRow = max(0, selRow - 1)
+            let pas = accelerateur.pas(dir)
+            selRow = max(0, selRow - pas)
         case .down:
-            selRow = min(max(0, count - 1), selRow + 1)
+            let pas = accelerateur.pas(dir)
+            selRow = min(max(0, count - 1), selRow + pas)
         default:
             break
         }
@@ -186,7 +205,84 @@ struct HomeView: View {
         clampSel()
     }
 
+    // MARK: menu de gauche (touche Retour depuis le menu principal)
+
+    private struct SideItem {
+        let id: String
+        let title: String
+        let sub: String
+        let symbol: String
+    }
+
+    private var sideItems: [SideItem] {
+        [
+            SideItem(id: "portals", title: "PORTAILS", sub: "GÉRER VOS PROFILS", symbol: "rectangle.stack.fill"),
+            SideItem(id: "favfilter", title: "FAVORITE",
+                     sub: app.favFilterActive ? "FILTRE ACTIF — OK POUR LE COUPER" : "FILTRER LES CATÉGORIES FAVORITES",
+                     symbol: "star.fill"),
+            SideItem(id: "favgenres", title: "FAVORITE GENRES", sub: "MARQUER VOS CATÉGORIES FAVORITES", symbol: "star.square.fill"),
+            SideItem(id: "delgenres", title: "DELETE GENRES", sub: "SUPPRIMER LES CATÉGORIES INUTILES", symbol: "trash.fill"),
+            SideItem(id: "settings", title: "RÉGLAGES", sub: "PRÉFÉRENCES DE L'APPLICATION", symbol: "gearshape.fill"),
+            SideItem(id: "backup", title: "BACKUP", sub: "SAUVEGARDER / RESTAURER LES PROFILS", symbol: "arrow.up.arrow.down.circle.fill"),
+            SideItem(id: "exit", title: "EXIT", sub: "FERMER L'APPLICATION", symbol: "xmark.circle.fill")
+        ]
+    }
+
+    private var sidebarPanel: some View {
+        let all = sideItems
+        return VStack(alignment: .leading, spacing: 12) {
+            ForEach(Array(all.enumerated()), id: \.offset) { idx, it in
+                sideRow(it, selected: idx == sideIdx)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(14)
+        .frame(width: 480, height: 760, alignment: .top)
+        .background(RoundedRectangle(cornerRadius: 15).fill(Color(hex: 0x08206E, alpha: 0.86)))
+        .overlay(RoundedRectangle(cornerRadius: 15).stroke(Color(hex: 0x5A96FF, alpha: 0.25), lineWidth: 1.5))
+        .offset(x: 120, y: 96)
+    }
+
+    private func sideRow(_ it: SideItem, selected: Bool) -> some View {
+        HStack(spacing: 15) {
+            Image(systemName: it.symbol)
+                .font(.system(size: 24, weight: .semibold))
+                .frame(width: 34)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(it.title)
+                    .font(.system(size: 24, weight: .bold))
+                    .lineLimit(1)
+                Text(it.sub)
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .lineLimit(1)
+                    .opacity(0.85)
+            }
+            Spacer(minLength: 0)
+        }
+        .foregroundColor(selected ? Color(hex: 0x0A2A6B) : .white)
+        .padding(.horizontal, 16)
+        .frame(width: 452, height: 82)
+        .background(RoundedRectangle(cornerRadius: 10).fill(selected ? Color.white : Color(hex: 0x1A54D6, alpha: 0.55)))
+        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color(hex: 0x78AAFF, alpha: selected ? 0 : 0.25), lineWidth: 1))
+    }
+
+    private func runSideItem() {
+        guard sideIdx >= 0, sideIdx < sideItems.count else { return }
+        switch sideItems[sideIdx].id {
+        case "portals": app.go(.portals)
+        case "favfilter": app.toggleFavFilter()
+        case "favgenres": app.go(.favGenres)
+        case "delgenres": app.go(.deleteGenres)
+        case "settings": app.go(.settings)
+        case "backup": app.go(.backup)
+        case "exit": exit(0)
+        default: break
+        }
+    }
+
     private func activateSelected() {
+        if sidebar { runSideItem(); return }
+        accelerateur.reset()
         let all = rows
         guard selRow >= 0, selRow < all.count else { return }
         let r = all[selRow]

@@ -121,6 +121,34 @@ struct CachedImage: View {
 
 // MARK: - Son de navigation tvOS + menu d'appui long
 
+/// Défilement accéléré : plus on enchaîne les appuis rapides dans une liste,
+/// plus le pas grandit (1, 1, 1, 2, 4, 8, 16… jusqu'à 256). Dès qu'on ralentit
+/// (pause de plus de 0,4 s) ou qu'on change de direction, le pas retombe à 1.
+struct Accelerateur {
+    private var dernier = Date.distantPast
+    private var repetition = 0
+    private var direction: MoveCommandDirection? = nil
+
+    mutating func pas(_ dir: MoveCommandDirection) -> Int {
+        let maintenant = Date()
+        if direction != dir || maintenant.timeIntervalSince(dernier) >= 0.4 {
+            repetition = 0
+        } else {
+            repetition += 1
+        }
+        direction = dir
+        dernier = maintenant
+        if repetition <= 2 { return 1 }
+        return min(256, 1 << min(8, repetition - 2))
+    }
+
+    mutating func reset() {
+        direction = nil
+        repetition = 0
+        dernier = .distantPast
+    }
+}
+
 /// Une entrée du petit menu affiché par appui long (bouton OK maintenu).
 struct TVMenuAction: Identifiable {
     let id = UUID()

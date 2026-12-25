@@ -10,6 +10,11 @@ enum Route: Equatable {
     case sourceForm(id: String)
     case sourcesOptions
     case sourceMenu(id: String)
+    case portals
+    case favGenres
+    case deleteGenres
+    case settings
+    case backup
 }
 
 struct HomeRow: Identifiable, Hashable {
@@ -119,7 +124,7 @@ final class AppModel: ObservableObject {
     // Reprise de lecture (VOD / épisodes)
     private var resumeMap: [String: Double] = [:]
 
-    static let sections = ["live", "vod", "series", "sources", "reglages"]
+    static let sections = ["live", "vod", "series"]
 
     static func tileLabel(_ id: String) -> String {
         switch id {
@@ -185,6 +190,9 @@ final class AppModel: ObservableObject {
         case "reg_buffer": settings.buffer = AppSettings.next(AppSettings.bufferChoices, settings.buffer)
         case "reg_hwdec": settings.hardwareDecode.toggle()
         case "reg_adult": settings.adultFilter.toggle()
+        case "reg_osd":
+            settings.osdHide = settings.osdHide == 3 ? 5 : (settings.osdHide == 5 ? 7 : 3)
+        case "reg_clock": settings.clockShow.toggle()
         default: break
         }
         saveSettings()
@@ -385,6 +393,59 @@ final class AppModel: ObservableObject {
         guard j >= 0, j < sources.count else { return }
         sources.swapAt(i, j)
         saveSources()
+    }
+
+    // MARK: - Sauvegarde / restauration des portails (BACKUP)
+
+    @Published var backupMessage: String = ""
+
+    private var backupFile: URL? {
+        let fm = FileManager.default
+        let base = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? fm.urls(for: .documentDirectory, in: .userDomainMask).first
+        guard let dir = base else { return nil }
+        try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir.appendingPathComponent("portails-sauvegarde.json")
+    }
+
+    func backupPortals() {
+        guard !sources.isEmpty, let url = backupFile else {
+            backupMessage = "Aucun portail à sauvegarder."
+            return
+        }
+        let pack = PortalBackup(savedAt: Date().timeIntervalSince1970,
+                                sources: sources, active: activeSourceId)
+        if let data = try? JSONEncoder().encode(pack) {
+            do {
+                try data.write(to: url, options: .atomic)
+                let f = DateFormatter()
+                f.dateFormat = "dd/MM HH:mm"
+                backupMessage = "Sauvegarde faite : \(sources.count) portail(s) — " + f.string(from: Date())
+            } catch {
+                backupMessage = "Sauvegarde impossible."
+            }
+        } else {
+            backupMessage = "Sauvegarde impossible."
+        }
+    }
+
+    func restorePortals() {
+        guard let url = backupFile, let data = try? Data(contentsOf: url),
+              let pack = try? JSONDecoder().decode(PortalBackup.self, from: data),
+              !pack.sources.isEmpty else {
+            backupMessage = "Aucune sauvegarde à restaurer."
+            return
+        }
+        sources = pack.sources
+        if pack.sources.contains(where: { $0.id == pack.active }) {
+            activeSourceId = pack.active
+        } else {
+            activeSourceId = pack.sources[0].id
+        }
+        UserDefaults.standard.set(activeSourceId, forKey: "activeSource")
+        saveSources()
+        setupSource(refresh: true)
+        backupMessage = "Restauration faite : \(sources.count) portail(s)."
     }
 
     /// Vide les données de la source précédente puis charge la nouvelle.
@@ -787,7 +848,9 @@ final class AppModel: ObservableObject {
         favTV = Set(d.stringArray(forKey: "fav.tv") ?? [])
         favVOD = Set(d.stringArray(forKey: "fav.vod") ?? [])
         favSeries = Set(d.stringArray(forKey: "fav.series") ?? [])
-        favCats = Set(d.stringArray(forKey: "fav.cats") ?? [])
+        let brutes = d.stringArray(forKey: "fav.cats") ?? []
+        // Anciennes clés « tv:… » ramenées sur « live:… » (même section).
+        favCats = Set(brutes.map { $0.hasPrefix("tv:") ? "live:" + $0.dropFirst(3) : $0 })
         if let data = d.data(forKey: "fav.vod.items"),
            let map = try? JSONDecoder().decode([String: CatalogItem].self, from: data) {
             favVODItems = map
@@ -845,6 +908,7 @@ final class AppModel: ObservableObject {
            let map = try? JSONDecoder().decode([String: [String]].self, from: data) {
             catOrder = map
         }
+        favFilterActive = d.bool(forKey: "fav.filter")
     }
 
     private func saveCatPrefs() {
@@ -853,11 +917,10 @@ final class AppModel: ObservableObject {
         if let data = try? JSONEncoder().encode(catOrder) { d.set(data, forKey: "cats.order") }
     }
 
-    /// Catégories affichées pour une section ("live", "vod", "series") :
-    /// filtre anti-adult, catégories masquées retirées, ordre personnalisé.
-    func visibleCatGenres(_ section: String) -> [Genre] {
+    /// Toutes les catégories d'une section (même masquées), dans l'ordre choisi.
+    func allCatGenres(_ section: String) -> [Genre] {
         let key = section == "tv" ? "live" : section
-        var list = visibleGenres(genresFor(section)).filter { !catHidden.contains(key + ":" + $0.id) }
+        var list = visibleGenres(genresFor(section))
         if let ordre = catOrder[key], !ordre.isEmpty {
             var rang: [String: Int] = [:]
             for (i, id) in ordre.enumerated() { rang[id] = i }
@@ -869,6 +932,36 @@ final class AppModel: ObservableObject {
             }.map { $0.g }
         }
         return list
+    }
+
+    /// Catégories affichées pour une section ("live", "vod", "series") :
+    /// filtre anti-adult, catégories masquées retirées, ordre personnalisé,
+    /// et filtre « favorites » quand il est activé depuis le menu de gauche.
+    func visibleCatGenres(_ section: String) -> [Genre] {
+        let key = section == "tv" ? "live" : section
+        var list = allCatGenres(section).filter { !catHidden.contains(key + ":" + $0.id) }
+        if favFilterActive { list = list.filter { isFavCat(section, $0.id) } }
+        return list
+    }
+
+    func isHiddenCategory(_ section: String, _ id: String) -> Bool {
+        let key = section == "tv" ? "live" : section
+        return catHidden.contains(key + ":" + id)
+    }
+
+    func toggleHiddenCategory(_ section: String, _ id: String) {
+        let key = section == "tv" ? "live" : section
+        let k = key + ":" + id
+        if catHidden.contains(k) { catHidden.remove(k) } else { catHidden.insert(k) }
+        saveCatPrefs()
+    }
+
+    /// Filtre « catégories favorites uniquement » (menu de gauche : FAVORITE).
+    @Published var favFilterActive: Bool = false
+
+    func toggleFavFilter() {
+        favFilterActive.toggle()
+        UserDefaults.standard.set(favFilterActive, forKey: "fav.filter")
     }
 
     /// Déplace une catégorie en tête (haut) ou en fin (bas) de sa section.
@@ -916,12 +1009,16 @@ final class AppModel: ObservableObject {
         saveFavorites()
     }
 
+    private func favCatKey(_ section: String, _ id: String) -> String {
+        (section == "tv" ? "live" : section) + ":" + id
+    }
+
     func isFavCat(_ section: String, _ id: String) -> Bool {
-        favCats.contains(section + ":" + id)
+        favCats.contains(favCatKey(section, id))
     }
 
     func toggleFavCat(_ section: String, _ id: String) {
-        let key = section + ":" + id
+        let key = favCatKey(section, id)
         if favCats.contains(key) { favCats.remove(key) } else { favCats.insert(key) }
         saveFavorites()
     }

@@ -4,6 +4,7 @@ struct EpisodesView: View {
     @EnvironmentObject var app: AppModel
     @State private var sel: Int = 0
     @State private var son: Bool = false
+    @State private var accelerateur = Accelerateur()
 
     private var item: CatalogItem? { app.episodesItem }
 
@@ -157,9 +158,11 @@ struct EpisodesView: View {
         guard count > 0 else { return }
         switch dir {
         case .up:
-            sel = max(0, sel - 1)
+            let pas = accelerateur.pas(dir)
+            sel = max(0, sel - pas)
         case .down:
-            sel = min(count - 1, sel + 1)
+            let pas = accelerateur.pas(dir)
+            sel = min(count - 1, sel + pas)
         default:
             break
         }
