@@ -968,7 +968,7 @@ final class AppModel: ObservableObject {
         "tunisie", "tunisien", "tunisienne", "tunisia", "libye", "libya",
         "egypte", "egyptien", "egyptienne", "egypt", "soudan", "sudan",
         "mauritanie", "mauritania", "somalie", "somalia", "djibouti",
-        "saoudi", "saoudite", "saudi", "emirats", "emirates", "uae", "dubai", "abudhabi",
+        "saoudi", "saoudite", "saudi", "ksa", "emirats", "emirates", "uae", "dubai", "abudhabi",
         "qatar", "koweit", "kuwait", "bahrein", "bahrain", "oman", "yemen",
         "jordanie", "jordan", "liban", "lebanon", "syrie", "syria", "irak", "iraq",
         "palestine", "palestinien", "palestinienne"
@@ -987,41 +987,16 @@ final class AppModel: ObservableObject {
         "عراق", "عراقي", "فلسطين", "فلسطيني", "فلسطينيه"
     ]
 
-    /// Bouquets thématiques (français / internationaux) gardés sans pays nommé.
-    private static let themesAutorises: Set<String> = [
-        "info", "infos", "information", "informations", "actualite", "actualites", "news",
-        "documentaire", "documentaires", "documentary", "documentaries", "decouverte", "decouvertes",
-        "sport", "sports", "football", "sportif", "sportive",
-        "cinema", "film", "films", "movie", "movies", "serie", "series", "drama", "drame",
-        "enfant", "enfants", "kids", "kid", "jeunesse", "dessin", "animation", "famille", "family",
-        "musique", "music", "concert", "concerts",
-        "divertissement", "entertainment", "general", "generale", "generaliste", "divers",
-        "cuisine", "voyage", "voyages", "style", "mode", "lifestyle", "nature", "histoire",
-        "science", "sciences", "religion", "islam", "coran", "quran",
-        "action", "comedie", "comedy", "horreur", "thriller", "policier", "aventure"
-    ]
-
-    /// Thèmes en arabe (normalisé, sans « ال »).
-    private static let themesArabes: Set<String> = [
-        "اخبار", "اخباري", "اخباريه", "وثائقي", "وثائقيات", "وثائقيه",
-        "رياضه", "رياضي", "رياضيه", "افلام", "فيلم", "مسلسل", "مسلسلات", "دراما",
-        "اطفال", "طفل", "كرتون", "موسيقي", "موسيقا", "ترفيه", "ترفيهي",
-        "طبخ", "سفر", "سياحه", "منوعات", "اسلام", "اسلامي", "قران", "اكشن", "كوميدي", "رعب"
-    ]
-
     /// Vrai si le bouquet doit rester affiché selon le filtre « pays »
     /// (France + monde arabe). Toujours vrai quand le filtre est sur TOUS.
-    /// Liste blanche : un bouquet est gardé s'il nomme la France/le monde
-    /// arabe (en français, anglais ou arabe) ou s'il est thématique
-    /// (Information, Documentaire, Sport…) ; tout le reste est écarté
-    /// (Bulgarie, Philippines, PPV anglais, etc.).
+    /// Liste blanche : un bouquet est gardé s'il nomme la France (FR,
+    /// FRANCE…) ou le monde arabe (AR, ARAB, pays arabes, en latin ou en
+    /// arabe) ; tout le reste est écarté (Bulgarie, Philippines, PPV…).
     func paysAutorise(_ titre: String) -> Bool {
         guard settings.countryFilter != "all" else { return true }
         let jetons = AppModel.jetonsTitre(titre)
         if !jetons.isDisjoint(with: AppModel.paysAutorises) { return true }
         if !jetons.isDisjoint(with: AppModel.paysArabes) { return true }
-        if !jetons.isDisjoint(with: AppModel.themesAutorises) { return true }
-        if !jetons.isDisjoint(with: AppModel.themesArabes) { return true }
         // Noms collés (ex. « FRANCEONAIR », « ARABICFHD ») : recherche par
         // sous-chaîne sur quelques mots clés sûrs.
         let t = AppModel.normaliserTitre(titre)
@@ -1041,6 +1016,20 @@ final class AppModel: ObservableObject {
         memoAllCatGenres = [:]
         memoVisibleCatGenres = [:]
         memoLiveRows = nil
+        memoIdsAutorises = [:]
+        catChannelsMemo = [:]
+    }
+
+    private var memoIdsAutorises: [String: Set<String>] = [:]
+
+    /// Ids des catégories gardées par le filtre « pays » pour une section
+    /// (sert à filtrer « ALL », favoris et la recherche).
+    private func idsCategoriesAutorisees(_ section: String) -> Set<String> {
+        let key = section == "tv" ? "live" : section
+        if let cached = memoIdsAutorises[key] { return cached }
+        let ids = Set(allCatGenres(key).map { $0.id })
+        memoIdsAutorises[key] = ids
+        return ids
     }
 
     /// Toutes les catégories d'une section (même masquées), dans l'ordre choisi.
@@ -1233,10 +1222,10 @@ final class AppModel: ObservableObject {
     func channelsFor(_ catId: String) -> [TVChannel] {
         if let cached = catChannelsMemo[catId] { return cached }
         var out: [TVChannel]
-        if catId == "fav" {
-            out = channels.filter { favTV.contains($0.id) }
-        } else if catId == "*" {
-            out = channels
+        if catId == "fav" || catId == "*" {
+            let ids = idsCategoriesAutorisees("live")
+            let base = catId == "fav" ? channels.filter { favTV.contains($0.id) } : channels
+            out = (settings.countryFilter == "all" || ids.isEmpty) ? base : base.filter { ids.contains($0.genreId) }
         } else {
             out = channelsIndex[catId] ?? []
         }
@@ -1300,9 +1289,17 @@ final class AppModel: ObservableObject {
     // MARK: - Grille VOD / Séries (en mémoire, instantanée)
 
     func itemsFor(section: String, catId: String) -> [CatalogItem] {
-        if isDemo { return filterDemo(section: section, catId: catId) }
-        let all = section == "vod" ? vodAll : seriesAll
         var out: [CatalogItem]
+        if isDemo {
+            out = filterDemo(section: section, catId: catId)
+            if catId == "fav" || catId == "*" || catId.hasPrefix("@") {
+                let ids = idsCategoriesAutorisees(section)
+                if settings.countryFilter != "all", !ids.isEmpty { out = out.filter { ids.contains($0.provider) } }
+            }
+            if settings.adultFilter { out = out.filter { !isAdultItem($0) } }
+            return out
+        }
+        let all = section == "vod" ? vodAll : seriesAll
         if catId == "fav" {
             let store = section == "vod" ? favVODItems : favSeriesItems
             if !store.isEmpty {
@@ -1319,6 +1316,10 @@ final class AppModel: ObservableObject {
             out = addedFilter(all, catId)
         } else {
             out = all.filter { $0.provider == catId }
+        }
+        if catId == "fav" || catId == "*" || catId.hasPrefix("@") {
+            let ids = idsCategoriesAutorisees(section)
+            if settings.countryFilter != "all", !ids.isEmpty { out = out.filter { ids.contains($0.provider) } }
         }
         if settings.adultFilter { out = out.filter { !isAdultItem($0) } }
         return out
@@ -1632,7 +1633,9 @@ final class AppModel: ObservableObject {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         if q.isEmpty { searchResults = []; return }
         if section == "tv" || section == "live" {
-            let res = channels.filter { $0.name.lowercased().contains(q) }.prefix(80)
+            let ids = idsCategoriesAutorisees("live")
+            let base = (settings.countryFilter == "all" || ids.isEmpty) ? channels : channels.filter { ids.contains($0.genreId) }
+            let res = base.filter { $0.name.lowercased().contains(q) }.prefix(80)
             searchResults = res.map { CatalogItem(id: $0.id, name: $0.name, cmd: $0.cmd) }
             return
         }
@@ -1656,12 +1659,16 @@ final class AppModel: ObservableObject {
                 }
                 DispatchQueue.main.async {
                     guard let self, token == self.searchToken else { return }
-                    self.searchResults = Array(out.prefix(100))
+                    let ids = self.idsCategoriesAutorisees(section)
+                    let gardes = (self.settings.countryFilter == "all" || ids.isEmpty) ? out : out.filter { ids.contains($0.provider) }
+                    self.searchResults = Array(gardes.prefix(100))
                 }
             }
             return
         }
-        searchResults = Array(all.filter { $0.name.lowercased().contains(q) }.prefix(80))
+        let ids = idsCategoriesAutorisees(section)
+        let base = (settings.countryFilter == "all" || ids.isEmpty) ? all : all.filter { ids.contains($0.provider) }
+        searchResults = Array(base.filter { $0.name.lowercased().contains(q) }.prefix(80))
     }
 
     // MARK: - Lecture
