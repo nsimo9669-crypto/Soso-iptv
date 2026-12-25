@@ -46,7 +46,7 @@ struct GridView: View {
             detailPanel
         }
         .frame(width: 1920, height: 1080, alignment: .topLeading)
-        .navigationSonore(alternance: son, onSelect: activateSelected,
+        .navigationSonore(alternance: son, menu: menuActions, onSelect: activateSelected,
                           onMove: { dir in move(dir) })
         .onExitCommand { app.back() }
         .sheet(isPresented: $showSearch, onDismiss: { refocus() }) {
@@ -284,6 +284,24 @@ struct GridView: View {
     }
 
     // MARK: actions
+
+    /// Menu d'appui long sur une affiche : favori et lecture.
+    private var menuActions: [TVMenuAction] {
+        let all = items
+        guard sel >= 0, sel < all.count else { return [] }
+        let it = all[sel]
+        let fav = app.isFav(section, it.id)
+        return [
+            TVMenuAction(title: fav ? "Retirer des favoris" : "Ajouter aux favoris",
+                         symbol: fav ? "star.slash" : "star") {
+                app.toggleFavItem(section, it)
+            },
+            TVMenuAction(title: section == "series" ? "Ouvrir la série" : "Regarder",
+                         symbol: "play.rectangle.fill") {
+                openItem(it)
+            }
+        ]
+    }
 
     private func openItem(_ it: CatalogItem) {
         if section == "series" {

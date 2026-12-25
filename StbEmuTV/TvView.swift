@@ -82,7 +82,7 @@ struct TvView: View {
             footer
         }
         .frame(width: 1920, height: 1080, alignment: .topLeading)
-        .navigationSonore(alternance: son, onSelect: activateSelected,
+        .navigationSonore(alternance: son, menu: menuActions, onSelect: activateSelected,
                           onMove: { dir in move(dir) })
         .onExitCommand { goBack() }
         .sheet(isPresented: $showSearch, onDismiss: { refocus() }) {
@@ -112,6 +112,10 @@ struct TvView: View {
             if sel >= listCount { sel = max(0, listCount - 1) }
             refreshSelection()
         }
+        .onChange(of: cats.count) { _ in
+            if mode == .cats, sel >= listCount { sel = max(0, listCount - 1) }
+            refreshSelection()
+        }
         .onChange(of: app.player?.id) { newValue in
             if newValue != nil {
                 stopPreview()
@@ -127,6 +131,47 @@ struct TvView: View {
 
     private func refocus() {
         son.toggle()
+    }
+
+    /// Menu d'appui long : options de la chaîne ou de la catégorie en cours.
+    private var menuActions: [TVMenuAction] {
+        if mode == .channels {
+            let list = channels
+            guard sel >= 0, sel < list.count else { return [] }
+            let c = list[sel]
+            let fav = app.favTV.contains(c.id)
+            return [
+                TVMenuAction(title: fav ? "Retirer des favoris" : "Ajouter aux favoris",
+                             symbol: fav ? "star.slash" : "star") {
+                    app.toggleFav("tv", c.id)
+                },
+                TVMenuAction(title: "Regarder en plein écran", symbol: "play.rectangle.fill") {
+                    stopPreview()
+                    app.playChannel(list, index: sel)
+                }
+            ]
+        }
+        let list = cats
+        guard sel >= 0, sel < list.count else { return [] }
+        let r = list[sel]
+        var acts: [TVMenuAction] = []
+        if r.isCat {
+            acts.append(TVMenuAction(title: "Déplacer en haut", symbol: "arrow.up.to.line") {
+                app.moveCategory(section: "live", id: r.id, toTop: true)
+            })
+            acts.append(TVMenuAction(title: "Déplacer en bas", symbol: "arrow.down.to.line") {
+                app.moveCategory(section: "live", id: r.id, toTop: false)
+            })
+            acts.append(TVMenuAction(title: "Supprimer la catégorie", symbol: "trash", destructive: true) {
+                app.hideCategory(section: "live", id: r.id)
+            })
+        }
+        let favCat = app.isFavCat("tv", r.id)
+        acts.append(TVMenuAction(title: favCat ? "Retirer des favoris" : "Ajouter aux favoris",
+                                 symbol: favCat ? "star.slash" : "star") {
+            app.toggleFavCat("tv", r.id)
+        })
+        return acts
     }
 
     /// Coupe l'aperçu : plein écran ouvert, un seul décodeur et un seul son.

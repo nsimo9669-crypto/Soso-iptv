@@ -27,7 +27,7 @@ struct HomeView: View {
             tabBar
         }
         .frame(width: 1920, height: 1080, alignment: .topLeading)
-        .navigationSonore(alternance: son, onSelect: activateSelected,
+        .navigationSonore(alternance: son, menu: menuActions, onSelect: activateSelected,
                           onMove: { dir in move(dir) })
         .onExitCommand { app.back() }
         .onAppear {
@@ -45,6 +45,26 @@ struct HomeView: View {
     private func clampSel() {
         let count = rows.count
         if count == 0 { selRow = 0 } else { selRow = min(max(0, selRow), count - 1) }
+    }
+
+    /// Menu d'appui long sur une catégorie : déplacer ou supprimer.
+    private var menuActions: [TVMenuAction] {
+        let all = rows
+        guard selRow >= 0, selRow < all.count else { return [] }
+        let r = all[selRow]
+        let sec = app.section
+        guard r.isCat, sec == "live" || sec == "vod" || sec == "series" else { return [] }
+        return [
+            TVMenuAction(title: "Déplacer en haut", symbol: "arrow.up.to.line") {
+                app.moveCategory(section: sec, id: r.id, toTop: true)
+            },
+            TVMenuAction(title: "Déplacer en bas", symbol: "arrow.down.to.line") {
+                app.moveCategory(section: sec, id: r.id, toTop: false)
+            },
+            TVMenuAction(title: "Supprimer la catégorie", symbol: "trash", destructive: true) {
+                app.hideCategory(section: sec, id: r.id)
+            }
+        ]
     }
 
     // MARK: liste (fenêtre glissante : fluide même avec des milliers de lignes)
@@ -191,6 +211,8 @@ struct HomeView: View {
                 app.go(.info(view: "support"))
             case "clear":
                 app.clearFavorites()
+            case "uncat":
+                app.unhideAllCategories()
             default:
                 if r.id.hasPrefix("reg_") { app.cycleSetting(r.id) }
             }

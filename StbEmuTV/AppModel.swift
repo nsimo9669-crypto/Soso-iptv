@@ -56,6 +56,10 @@ final class AppModel: ObservableObject {
     @Published var favVOD: Set<String> = []
     @Published var favSeries: Set<String> = []
     @Published var favCats: Set<String> = []
+    /// Éléments complets des favoris films / séries (catalogue paginé,
+    /// donc plus la liste entière en mémoire).
+    @Published var favVODItems: [String: CatalogItem] = [:]
+    @Published var favSeriesItems: [String: CatalogItem] = [:]
 
     // Sources
     @Published var sources: [Source] = []
@@ -142,6 +146,7 @@ final class AppModel: ObservableObject {
         loadSources()
         loadFavorites()
         loadResume()
+        loadCatPrefs()
     }
 
     static func withNow(_ list: [TVChannel]) -> [TVChannel] {
@@ -783,6 +788,14 @@ final class AppModel: ObservableObject {
         favVOD = Set(d.stringArray(forKey: "fav.vod") ?? [])
         favSeries = Set(d.stringArray(forKey: "fav.series") ?? [])
         favCats = Set(d.stringArray(forKey: "fav.cats") ?? [])
+        if let data = d.data(forKey: "fav.vod.items"),
+           let map = try? JSONDecoder().decode([String: CatalogItem].self, from: data) {
+            favVODItems = map
+        }
+        if let data = d.data(forKey: "fav.series.items"),
+           let map = try? JSONDecoder().decode([String: CatalogItem].self, from: data) {
+            favSeriesItems = map
+        }
     }
 
     func saveFavorites() {
@@ -791,6 +804,95 @@ final class AppModel: ObservableObject {
         d.set(Array(favVOD), forKey: "fav.vod")
         d.set(Array(favSeries), forKey: "fav.series")
         d.set(Array(favCats), forKey: "fav.cats")
+        if let data = try? JSONEncoder().encode(favVODItems) { d.set(data, forKey: "fav.vod.items") }
+        if let data = try? JSONEncoder().encode(favSeriesItems) { d.set(data, forKey: "fav.series.items") }
+    }
+
+    /// Favori d'un film / d'une série : on garde l'élément complet, car le
+    /// catalogue films/séries n'est plus téléchargé en entier (paginé).
+    func toggleFavItem(_ section: String, _ item: CatalogItem) {
+        if section == "vod" {
+            if favVOD.contains(item.id) {
+                favVOD.remove(item.id)
+                favVODItems[item.id] = nil
+            } else {
+                favVOD.insert(item.id)
+                favVODItems[item.id] = item
+            }
+        } else {
+            if favSeries.contains(item.id) {
+                favSeries.remove(item.id)
+                favSeriesItems[item.id] = nil
+            } else {
+                favSeries.insert(item.id)
+                favSeriesItems[item.id] = item
+            }
+        }
+        saveFavorites()
+    }
+
+    // MARK: - Catégories : ordre personnalisé et catégories masquées
+
+    /// Clés "live:<id>", "vod:<id>", "series:<id>" des catégories masquées.
+    @Published var catHidden: Set<String> = []
+    /// Ordre choisi par catégorie (section -> liste d'ids).
+    @Published var catOrder: [String: [String]] = [:]
+
+    private func loadCatPrefs() {
+        let d = UserDefaults.standard
+        catHidden = Set(d.stringArray(forKey: "cats.hidden") ?? [])
+        if let data = d.data(forKey: "cats.order"),
+           let map = try? JSONDecoder().decode([String: [String]].self, from: data) {
+            catOrder = map
+        }
+    }
+
+    private func saveCatPrefs() {
+        let d = UserDefaults.standard
+        d.set(Array(catHidden), forKey: "cats.hidden")
+        if let data = try? JSONEncoder().encode(catOrder) { d.set(data, forKey: "cats.order") }
+    }
+
+    /// Catégories affichées pour une section ("live", "vod", "series") :
+    /// filtre anti-adult, catégories masquées retirées, ordre personnalisé.
+    func visibleCatGenres(_ section: String) -> [Genre] {
+        let key = section == "tv" ? "live" : section
+        var list = visibleGenres(genresFor(section)).filter { !catHidden.contains(key + ":" + $0.id) }
+        if let ordre = catOrder[key], !ordre.isEmpty {
+            var rang: [String: Int] = [:]
+            for (i, id) in ordre.enumerated() { rang[id] = i }
+            let indexed = list.enumerated().map { (idx: $0.offset, g: $0.element) }
+            list = indexed.sorted { a, b in
+                let ra = rang[a.g.id] ?? (ordre.count + a.idx)
+                let rb = rang[b.g.id] ?? (ordre.count + b.idx)
+                return ra < rb
+            }.map { $0.g }
+        }
+        return list
+    }
+
+    /// Déplace une catégorie en tête (haut) ou en fin (bas) de sa section.
+    func moveCategory(section: String, id: String, toTop: Bool) {
+        let key = section == "tv" ? "live" : section
+        var ordre = visibleCatGenres(section).map { $0.id }
+        ordre.removeAll { $0 == id }
+        if toTop { ordre.insert(id, at: 0) } else { ordre.append(id) }
+        catOrder[key] = ordre
+        saveCatPrefs()
+    }
+
+    /// Supprime (masque) une catégorie de sa section.
+    func hideCategory(section: String, id: String) {
+        let key = section == "tv" ? "live" : section
+        catHidden.insert(key + ":" + id)
+        saveCatPrefs()
+    }
+
+    /// Réaffiche toutes les catégories masquées (et efface l'ordre imposé).
+    func unhideAllCategories() {
+        catHidden.removeAll()
+        catOrder.removeAll()
+        saveCatPrefs()
     }
 
     func isFav(_ section: String, _ id: String) -> Bool {
@@ -855,6 +957,7 @@ final class AppModel: ObservableObject {
                 HomeRow(id: "apropos", title: "À PROPOS", isCat: false),
                 HomeRow(id: "support", title: "SUPPORT", isCat: false),
                 HomeRow(id: "clear", title: "VIDER LES FAVORIS", isCat: false),
+                HomeRow(id: "uncat", title: "RÉAFFICHER LES CATÉGORIES", isCat: false),
             ]
         case "live":
             return liveRows()
@@ -866,7 +969,7 @@ final class AppModel: ObservableObject {
                 HomeRow(id: "@yesterday", title: "AJOUTÉS HIER", isCat: false),
                 HomeRow(id: "@week", title: "7 DERNIERS JOURS", isCat: false),
             ]
-            for g in visibleGenres(genresFor(section)) {
+            for g in visibleCatGenres(section) {
                 rows.append(HomeRow(id: g.id, title: g.title, isCat: true))
             }
             return rows
@@ -878,7 +981,7 @@ final class AppModel: ObservableObject {
             HomeRow(id: "fav", title: "FAVORITE", isCat: false),
             HomeRow(id: "*", title: "ALL", isCat: false),
         ]
-        for g in visibleGenres(tvGenres) {
+        for g in visibleCatGenres("live") {
             rows.append(HomeRow(id: g.id, title: g.title, isCat: true))
         }
         return rows
@@ -971,8 +1074,15 @@ final class AppModel: ObservableObject {
         let all = section == "vod" ? vodAll : seriesAll
         var out: [CatalogItem]
         if catId == "fav" {
-            let f = section == "vod" ? favVOD : favSeries
-            out = all.filter { f.contains($0.id) }
+            let store = section == "vod" ? favVODItems : favSeriesItems
+            if !store.isEmpty {
+                out = store.values.sorted {
+                    $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending
+                }
+            } else {
+                let f = section == "vod" ? favVOD : favSeries
+                out = all.filter { f.contains($0.id) }
+            }
         } else if catId == "*" {
             out = all
         } else if catId.hasPrefix("@") {
@@ -1328,11 +1438,11 @@ final class AppModel: ObservableObject {
 
     /// Résolution du lien de lecture, avec mémoire courte (90 s pour le direct,
     /// 10 min pour la VOD) : le zapping et l'aperçu sont instantanés.
-    func resolveStream(section: String, item: CatalogItem) async -> ResolvedStream? {
+    func resolveStream(section: String, item: CatalogItem, force: Bool = false) async -> ResolvedStream? {
         let key = section + "|" + item.id
         let ttl: TimeInterval = (section == "tv" || section == "live") ? 120 : 600
         cacheLock.lock()
-        if let cached = streamCache[key], Date().timeIntervalSince(cached.at) < ttl {
+        if !force, let cached = streamCache[key], Date().timeIntervalSince(cached.at) < ttl {
             cacheLock.unlock()
             return cached.stream
         }

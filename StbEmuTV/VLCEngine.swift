@@ -45,6 +45,13 @@ final class VLCEngine: NSObject, ObservableObject, VLCMediaPlayerDelegate {
     private let joueurs: [VLCMediaPlayer] = [VLCMediaPlayer(), VLCMediaPlayer()]
     /// Lecteur qui prépare la chaîne suivante pendant un changement.
     private var enAttente: Int? = nil
+    /// Relance automatique : lien frais fourni par l'application.
+    var resolveFresh: (() async -> ResolvedStream?)?
+    private var relanceTask: Task<Void, Never>?
+    private var enRelance = false
+    private var dernierMs: Double = -1
+    private var dernierProgres = Date()
+    private var dernierEssai = Date()
     private var ticker: Timer?
     private var watchdog: Timer?
     private var veilleToken = UUID()
@@ -109,13 +116,22 @@ final class VLCEngine: NSObject, ObservableObject, VLCMediaPlayerDelegate {
         activateAudioSession()
     }
 
+    /// Ouvre un flux demandé par l'application (zapping, lecture, réglage).
     func open(url: String, headers: [String: String], live: Bool, settings: AppSettings = AppSettings()) {
+        annulerRelance()
+        preparer(url: url, headers: headers, live: live, settings: settings)
+    }
+
+    private func preparer(url: String, headers: [String: String], live: Bool, settings: AppSettings = AppSettings()) {
         let propre = StreamAddress.normalize(url) ?? url
         guard let address = URL(string: propre) else {
             failure = "Adresse de flux invalide."
             return
         }
         activateAudioSession()
+        dernierMs = -1
+        dernierProgres = Date()
+        dernierEssai = Date()
 
         lastURL = propre
         lastHeaders = headers
@@ -219,17 +235,76 @@ final class VLCEngine: NSObject, ObservableObject, VLCMediaPlayerDelegate {
         isBuffering = false
         failure = nil
         tracksApplied = false
+        dernierMs = -1
+        dernierProgres = Date()
         if ancien != idx { joueurs[ancien].stop() }
         activateAudioSession()
         applyTracksOnce()
+    }
+
+    private func annulerRelance() {
+        relanceTask?.cancel()
+        relanceTask = nil
+        enRelance = false
+    }
+
+    /// Relance sans fin : tant que la chaîne ne joue pas, on redemande un lien
+    /// frais et on rouvre le flux. La nouvelle chaîne démarre sur le lecteur
+    /// caché : l'image en place ne bouge pas pendant les essais.
+    private func declencherRelance() {
+        guard relanceTask == nil else { return }
+        enRelance = true
+        let chercher = resolveFresh
+        let urlBase = lastURL
+        let headersBase = lastHeaders
+        relanceTask = Task { [weak self] in
+            while !Task.isCancelled {
+                var url = urlBase
+                var headers = headersBase
+                if let chercher, let s = await chercher() {
+                    url = s.url
+                    headers = s.headers
+                }
+                if Task.isCancelled { break }
+                await MainActor.run {
+                    guard let self else { return }
+                    self.preparer(url: url, headers: headers, live: self.lastLive, settings: self.lastSettings)
+                }
+                // Attente de l'image : ~7 s par tentative, puis on recommence.
+                var reprise = false
+                for _ in 0..<14 {
+                    try? await Task.sleep(nanoseconds: 500_000_000)
+                    if Task.isCancelled { break }
+                    let ok = await MainActor.run { () -> Bool in
+                        guard let self else { return true }
+                        return self.started && self.enAttente == nil
+                            && Date().timeIntervalSince(self.dernierProgres) < 2.5
+                    }
+                    if ok { reprise = true; break }
+                }
+                if reprise { break }
+            }
+            await MainActor.run {
+                guard let self else { return }
+                self.enRelance = false
+                self.relanceTask = nil
+            }
+        }
     }
 
     /// La chaîne demandée n'a pas pu démarrer : on la montre avec son message
     /// d'erreur (comportement d'avant : impossible de lire ce flux).
     private func echecBascule(_ idx: Int) {
         guard enAttente == idx else { return }
-        let ancien = affiche
         enAttente = nil
+        if enRelance {
+            // Essai de relance raté : on garde l'image en place, aucun message,
+            // la boucle de relance enchaîne les tentatives.
+            if idx != affiche { joueurs[idx].stop() }
+            if !started { isBuffering = true }
+            return
+        }
+        let ancien = affiche
         if idx != affiche { affiche = idx }
         if ancien != idx { joueurs[ancien].stop() }
         started = false
@@ -256,6 +331,7 @@ final class VLCEngine: NSObject, ObservableObject, VLCMediaPlayerDelegate {
         // interroger libVLC toutes les 0,5 s après la fermeture (source de
         // plantages aléatoires quand la vue du lecteur n'existe plus).
         ticker?.invalidate(); ticker = nil
+        annulerRelance()
         enAttente = nil
         veilleToken = UUID()
         // Comme Haizer : on arrête sans vider media (le remettre à nil coupait
@@ -435,6 +511,11 @@ final class VLCEngine: NSObject, ObservableObject, VLCMediaPlayerDelegate {
         let playing = p.isPlaying
         let ms = Double(p.time.intValue)
         if ms.isFinite, ms >= 0 { position = ms / 1000 }
+        // Avancement réel de l'image : c'est le témoin de vie du flux.
+        if playing, ms > dernierMs + 0.5 {
+            dernierMs = ms
+            dernierProgres = Date()
+        }
         // Durée estimée : temps écoulé / fraction lue par libVLC.
         if !lastLive, duration <= 0, ms > 5_000 {
             let fraction = Double(p.position)
@@ -458,6 +539,32 @@ final class VLCEngine: NSObject, ObservableObject, VLCMediaPlayerDelegate {
             failure = "libVLC n'a pas pu ouvrir ce flux."
             isBuffering = false
         }
+        verifierGel()
+    }
+
+    /// Chaîne figée (image fixe, plus de son) ou flux qui n'a jamais démarré :
+    /// on relance sans fin jusqu'à ce que ça reparte.
+    private func verifierGel() {
+        guard enAttente == nil, !enRelance else { return }
+        if lastLive, started {
+            if p_estEnPause() {
+                dernierProgres = Date()
+            } else if Date().timeIntervalSince(dernierProgres) >= 6 {
+                dernierProgres = Date()
+                dernierMs = -1
+                declencherRelance()
+            }
+            return
+        }
+        if !started {
+            if failure != nil || Date().timeIntervalSince(dernierEssai) >= 12 {
+                declencherRelance()
+            }
+        }
+    }
+
+    private func p_estEnPause() -> Bool {
+        joueurActif.state == .paused
     }
 
     private func startTicker() {

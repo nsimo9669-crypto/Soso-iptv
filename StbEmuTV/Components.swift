@@ -119,91 +119,145 @@ struct CachedImage: View {
     }
 }
 
-// MARK: - Son de navigation tvOS
+// MARK: - Son de navigation tvOS + menu d'appui long
 
-/// Le bip de navigation d'Apple TV est joué par le moteur de focus uniquement
-/// quand le FOCUS UTILISATEUR change d'élément (documentation UIKit : le son
-/// n'est jamais joué sur un changement de focus programmatique).
+/// Une entrée du petit menu affiché par appui long (bouton OK maintenu).
+struct TVMenuAction: Identifiable {
+    let id = UUID()
+    let title: String
+    let symbol: String
+    var destructive: Bool = false
+    let action: () -> Void
+}
+
+/// Navigation télécommande avec le vrai bip d'Apple TV.
 ///
-/// Cette interface garde son curseur maison : on place donc cinq vrais
-/// boutons invisibles — un bouton central focusable (qui reçoit OK) et
-/// quatre « capteurs » dans les quatre directions. À chaque flèche, le
-/// moteur de focus déplace réellement le focus du centre vers le capteur
-/// correspondant : c'est un déplacement utilisateur, donc tvOS joue son
-/// bip système. On exécute ensuite l'action de navigation, puis on remet
-/// le focus au centre (changement programmatique, silencieux).
+/// tvOS ne joue son son de focus que sur un déplacement de focus fait par
+/// l'utilisateur (jamais sur un changement programmé). L'écran est donc
+/// recouvert d'une grille de boutons invisibles : chaque flèche déplace le
+/// focus natif d'une case (bip garanti) et la DIRECTION du déplacement devient
+/// l'ordre exécuté. Le focus peut ainsi enchaîner plusieurs appuis sans être
+/// déplacé par le code (aucun appui perdu) ; quand il atteint le bord de la
+/// grille, on le ramène discrètement au centre après une courte pause.
+/// Le menu d'appui long utilise le menu contextuel natif de tvOS, fiable au
+/// maintien du bouton OK.
 struct NavigationSonore: ViewModifier {
     let actif: Bool
     let alternance: Bool
+    let menu: [TVMenuAction]
     let onSelect: () -> Void
     let onMove: (MoveCommandDirection) -> Void
 
-    private enum Zone: Hashable { case centre, haut, bas, gauche, droite }
+    struct Zone: Hashable { let r: Int; let c: Int }
+    static let colonnes = 11
+    static let lignes = 7
+    static let centre = Zone(r: 3, c: 5)
+
     @FocusState private var zone: Zone?
+    @State private var derniere: Zone? = nil
+    @State private var jetonRecentrage = UUID()
 
     func body(content: Content) -> some View {
         content
             .overlay {
                 if actif {
                     GeometryReader { geo in
-                        bouton(.centre, geo, onSelect)
-                        bouton(.haut, geo) {}
-                        bouton(.bas, geo) {}
-                        bouton(.gauche, geo) {}
-                        bouton(.droite, geo) {}
+                        ForEach(0..<Self.lignes, id: \.self) { r in
+                            ForEach(0..<Self.colonnes, id: \.self) { c in
+                                bouton(Zone(r: r, c: c), geo)
+                            }
+                        }
                     }
                 }
             }
-            .defaultFocus($zone, .centre)
-            .onChange(of: zone) { _, z in
-                guard actif, let z, z != .centre else { return }
-                onMove(direction(z))
-                DispatchQueue.main.async { zone = .centre }
+            .defaultFocus($zone, Self.centre)
+            .onChange(of: zone) { _, nouvelleOpt in
+                guard actif, let nouvelle = nouvelleOpt else { return }
+                jetonRecentrage = UUID()
+                // Case centrale : ouverture d'écran ou retour programmé au
+                // centre — ce n'est pas un ordre de navigation.
+                if nouvelle == Self.centre {
+                    derniere = Self.centre
+                    return
+                }
+                guard let precedente = derniere, precedente != nouvelle else {
+                    derniere = nouvelle
+                    return
+                }
+                derniere = nouvelle
+                onMove(direction(de: precedente, vers: nouvelle))
+                if estBordure(nouvelle) { planifierRecentrage() }
             }
             .onAppear { armer() }
             .onChange(of: alternance) { _, _ in armer() }
-            .onChange(of: actif) { _, nouveau in if nouveau { armer() } }
+            .onChange(of: actif) { _, nouveau in
+                if nouveau { armer() } else { jetonRecentrage = UUID() }
+            }
     }
 
-    private func bouton(_ z: Zone, _ geo: GeometryProxy, _ action: @escaping () -> Void) -> some View {
-        Button(action: action) {
+    @ViewBuilder
+    private func bouton(_ z: Zone, _ geo: GeometryProxy) -> some View {
+        let b = Button(action: onSelect) {
             Color(hex: 0x02071C).opacity(0.02)
-                .frame(width: 64, height: 64)
+                .frame(width: 60, height: 60)
                 .contentShape(Rectangle())
         }
         .buttonStyle(BoutonSansEffet())
         .focusEffectDisabled()
         .focused($zone, equals: z)
         .position(point(z, geo.size))
+        if menu.isEmpty {
+            b
+        } else {
+            b.contextMenu {
+                ForEach(menu) { a in
+                    Button(role: a.destructive ? .destructive : nil) {
+                        a.action()
+                    } label: {
+                        Label(a.title, systemImage: a.symbol)
+                    }
+                }
+            }
+        }
     }
 
     private func point(_ z: Zone, _ size: CGSize) -> CGPoint {
-        let w = size.width, h = size.height
-        switch z {
-        case .centre: return CGPoint(x: w / 2, y: h / 2)
-        case .haut:   return CGPoint(x: w / 2, y: h / 2 - 340)
-        case .bas:    return CGPoint(x: w / 2, y: h / 2 + 340)
-        case .gauche: return CGPoint(x: w / 2 - 700, y: h / 2)
-        case .droite: return CGPoint(x: w / 2 + 700, y: h / 2)
+        let x = min(size.width - 60, max(60, 160 + CGFloat(z.c) * 160))
+        let y = min(size.height - 60, max(60, 90 + CGFloat(z.r) * 150))
+        return CGPoint(x: x, y: y)
+    }
+
+    private func estBordure(_ z: Zone) -> Bool {
+        z.r <= 0 || z.r >= Self.lignes - 1 || z.c <= 0 || z.c >= Self.colonnes - 1
+    }
+
+    private func direction(de a: Zone, vers b: Zone) -> MoveCommandDirection {
+        let dr = b.r - a.r
+        let dc = b.c - a.c
+        if abs(dc) >= abs(dr) { return dc >= 0 ? .right : .left }
+        return dr > 0 ? .down : .up
+    }
+
+    /// Au bord de la grille, plus rien à droite (ou gauche, haut, bas) : on
+    /// attend une courte pause puis on remet le focus au centre.
+    private func planifierRecentrage() {
+        let jeton = UUID()
+        jetonRecentrage = jeton
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) {
+            guard actif, jetonRecentrage == jeton else { return }
+            if zone != Self.centre {
+                zone = Self.centre
+                derniere = Self.centre
+            }
         }
     }
 
-    private func direction(_ z: Zone) -> MoveCommandDirection {
-        switch z {
-        case .haut: return .up
-        case .bas: return .down
-        case .gauche: return .left
-        case .droite: return .right
-        case .centre: return .up
-        }
-    }
-
-    /// Remet le focus sur le bouton central. La vue peut ne pas encore être
+    /// Remet le focus sur la case centrale. La vue peut ne pas encore être
     /// installée au premier essai (changement d'écran, retour de lecteur) : on
     /// redemande aussi un peu plus tard, sans déranger une navigation en cours.
     private func armer() {
         DispatchQueue.main.async {
-            if zone != .centre { zone = .centre } else { reaffirmer() }
+            if zone != Self.centre { zone = Self.centre } else { reaffirmer() }
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { reaffirmer() }
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { reaffirmer() }
@@ -211,26 +265,25 @@ struct NavigationSonore: ViewModifier {
 
     private func reaffirmer() {
         guard actif else { return }
-        switch zone {
-        case .centre?:
-            // Même valeur : on la repose pour que le focus revienne réellement
-            // au centre après une feuille ou un lecteur fermé.
-            zone = nil
-            DispatchQueue.main.async { zone = .centre }
-        case nil:
-            zone = .centre
-        default:
-            // L'utilisateur a déjà déplacé le focus : on n'y touche pas.
-            break
+        if let z = zone {
+            if z == Self.centre {
+                // Même valeur : on la repose pour que le focus revienne
+                // réellement au centre après une feuille ou un lecteur fermé.
+                zone = nil
+                DispatchQueue.main.async { zone = Self.centre }
+            }
+        } else {
+            zone = Self.centre
         }
     }
 }
 
 extension View {
     func navigationSonore(actif: Bool = true, alternance: Bool,
+                          menu: [TVMenuAction] = [],
                           onSelect: @escaping () -> Void,
                           onMove: @escaping (MoveCommandDirection) -> Void) -> some View {
-        modifier(NavigationSonore(actif: actif, alternance: alternance,
+        modifier(NavigationSonore(actif: actif, alternance: alternance, menu: menu,
                                   onSelect: onSelect, onMove: onMove))
     }
 }

@@ -75,6 +75,9 @@ struct PlayerView: View {
         .onAppear {
             start()
             startAutoSave()
+            // Relance automatique du moteur : il redemande un lien frais à
+            // chaque tentative tant que la chaîne ne joue pas.
+            engine.resolveFresh = { await resoudreFrais() }
         }
         .onDisappear {
             persistPosition()
@@ -680,7 +683,10 @@ struct PlayerView: View {
                 guard let s = stream else {
                     self.loading = false
                     self.engine.stop()
-                    self.errorMsg = "Flux indisponible : " + ch.title
+                    self.errorMsg = "Chaîne indisponible pour l'instant : " + ch.title
+                    // On réessaie sans fin : la chaîne partira dès que le
+                    // portail répondra.
+                    self.relancerPlusTard(2.5, req)
                     return
                 }
                 self.engine.open(url: s.url, headers: s.headers, live: true, settings: self.app.settings)
@@ -714,6 +720,34 @@ struct PlayerView: View {
                 self.errorMsg = self.engine.failure ?? "Impossible de lire ce flux."
             }
         }
+    }
+
+    /// Relance la résolution du flux courant après un échec passager.
+    private func relancerPlusTard(_ delai: Double, _ req: UUID) {
+        Task {
+            try? await Task.sleep(nanoseconds: UInt64(delai * 1_000_000_000))
+            await MainActor.run {
+                guard self.requestId == req, self.app.player != nil else { return }
+                self.loadCurrent()
+            }
+        }
+    }
+
+    /// Lien frais pour la relance du moteur (jamais le cache).
+    private func resoudreFrais() async -> ResolvedStream? {
+        if channels.isEmpty {
+            if let direct = item.directURL {
+                return ResolvedStream(url: direct.absoluteString, headers: [:])
+            }
+            if let payload = item.item {
+                return await app.resolveStream(section: item.section, item: payload, force: true)
+            }
+            return nil
+        }
+        guard idx >= 0, idx < channels.count else { return nil }
+        let ch = channels[idx]
+        let payload = CatalogItem(id: ch.id, name: ch.title, cmd: ch.cmd)
+        return await app.resolveStream(section: ch.section, item: payload, force: true)
     }
 
     private func zap(_ dir: Int) {
