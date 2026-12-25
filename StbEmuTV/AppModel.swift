@@ -34,9 +34,9 @@ final class AppModel: ObservableObject {
     @Published var section: String = "live"
 
     // Catalogue (rempli entièrement au chargement de la source)
-    @Published var tvGenres: [Genre] = []
-    @Published var vodGenres: [Genre] = []
-    @Published var seriesGenres: [Genre] = []
+    @Published var tvGenres: [Genre] = [] { didSet { invalidateBouquetCaches() } }
+    @Published var vodGenres: [Genre] = [] { didSet { invalidateBouquetCaches() } }
+    @Published var seriesGenres: [Genre] = [] { didSet { invalidateBouquetCaches() } }
     @Published var channels: [TVChannel] = [] { didSet { invalidateChannelCaches() } }
     @Published var vodAll: [CatalogItem] = []
     @Published var seriesAll: [CatalogItem] = []
@@ -186,6 +186,7 @@ final class AppModel: ObservableObject {
             UserDefaults.standard.set(data, forKey: "app.settings")
         }
         invalidateChannelCaches()
+        invalidateBouquetCaches()
     }
 
     /// Change la valeur d'un réglage (OK sur une ligne de l'onglet RÉGLAGES).
@@ -272,6 +273,7 @@ final class AppModel: ObservableObject {
         for ch in channels { map[ch.genreId, default: []].append(ch) }
         channelsIndex = map
         catChannelsMemo = [:]
+        invalidateBouquetCaches()
     }
 
     // MARK: - Navigation
@@ -925,117 +927,125 @@ final class AppModel: ObservableObject {
         let d = UserDefaults.standard
         d.set(Array(catHidden), forKey: "cats.hidden")
         if let data = try? JSONEncoder().encode(catOrder) { d.set(data, forKey: "cats.order") }
+        invalidateBouquetCaches()
     }
 
     /// Normalise un titre de bouquet pour la comparaison : minuscules, sans
-    /// accents, sans diacritiques arabes ni tatweel.
-    private func normaliserTitre(_ titre: String) -> String {
+    /// accents, sans diacritiques arabes, tatweel ni variantes de lettres.
+    private static func normaliserTitre(_ titre: String) -> String {
         var t = titre.lowercased().folding(options: [.diacriticInsensitive], locale: Locale(identifier: "fr_FR"))
         for c in ["\u{0640}", "\u{064B}", "\u{064C}", "\u{064D}", "\u{064E}", "\u{064F}", "\u{0650}", "\u{0651}", "\u{0652}", "\u{0670}"] {
             t = t.replacingOccurrences(of: c, with: "")
         }
-        // Lettres arabes normalisées (أ إ آ → ا, ى → ي, ة → ه)
         for (a, b) in [("أ", "ا"), ("إ", "ا"), ("آ", "ا"), ("ى", "ي"), ("ئ", "ي"), ("ؤ", "و"), ("ة", "ه")] {
             t = t.replacingOccurrences(of: a, with: b)
         }
         return t
     }
 
-    private func contientMot(_ t: String, _ mots: Set<String>) -> Bool {
-        let tokens = t.components(separatedBy: CharacterSet.alphanumerics.inverted).filter { !$0.isEmpty }
-        if tokens.contains(where: { mots.contains($0) }) { return true }
-        for w in mots where w.count >= 4 {
+    /// Jetons normalisés du titre ; pour l'arabe, ajoute aussi la forme sans
+    /// « ال » (المغربية → مغربيه) pour comparer facilement.
+    private static func jetonsTitre(_ titre: String) -> Set<String> {
+        let t = normaliserTitre(titre)
+        var out = Set<String>()
+        for tok in t.components(separatedBy: CharacterSet.alphanumerics.inverted) where !tok.isEmpty {
+            out.insert(tok)
+            let estArabe = tok.unicodeScalars.contains { $0.value >= 0x0600 && $0.value <= 0x06FF }
+            if estArabe, tok.hasPrefix("ال"), tok.count > 3 {
+                out.insert(String(tok.dropFirst(2)))
+            }
+        }
+        return out
+    }
+
+    /// France / francophonie (latin), monde arabe (latin).
+    private static let paysAutorises: Set<String> = [
+        "france", "francais", "francaise", "francaises", "french", "fr", "francophone", "francophonie",
+        "tf1", "m6", "tmctv", "w9", "arte", "canal", "bfmtv", "cnews", "lci", "rmc", "rtl",
+        "arabe", "arabes", "arab", "arabs", "arabic", "arabia", "arabian", "arabi", "arabie",
+        "maghreb", "maghrebin", "maghrebine", "mena", "beur", "cham",
+        "maroc", "marocain", "marocaine", "morocco", "algerie", "algerien", "algerienne", "algeria",
+        "tunisie", "tunisien", "tunisienne", "tunisia", "libye", "libya",
+        "egypte", "egyptien", "egyptienne", "egypt", "soudan", "sudan",
+        "mauritanie", "mauritania", "somalie", "somalia", "djibouti",
+        "saoudi", "saoudite", "saudi", "emirats", "emirates", "uae", "dubai", "abudhabi",
+        "qatar", "koweit", "kuwait", "bahrein", "bahrain", "oman", "yemen",
+        "jordanie", "jordan", "liban", "lebanon", "syrie", "syria", "irak", "iraq",
+        "palestine", "palestinien", "palestinienne"
+    ]
+
+    /// Monde arabe en arabe (normalisé : أ→ا, ة→ه, ى→ي, sans « ال »).
+    private static let paysArabes: Set<String> = [
+        "فرنسا", "فرنسي", "فرنسيه",
+        "عرب", "عربي", "عربيه", "خليج", "خليجي",
+        "مغرب", "مغربي", "مغربيه", "جزائر", "جزائري", "جزائريه",
+        "تونس", "تونسي", "تونسيه", "ليبيا", "ليبيه", "مصر", "مصري", "مصريه",
+        "سودان", "سوداني", "موريتانيا", "صومال", "جيبوتي",
+        "سعوديه", "سعودي", "امارات", "اماراتيه", "دبي", "ابوظبي",
+        "قطر", "كويت", "بحرين", "عمان", "يمن", "يمني",
+        "اردن", "اردني", "لبنان", "لبناني", "سوريا", "سوري",
+        "عراق", "عراقي", "فلسطين", "فلسطيني", "فلسطينيه"
+    ]
+
+    /// Bouquets thématiques (français / internationaux) gardés sans pays nommé.
+    private static let themesAutorises: Set<String> = [
+        "info", "infos", "information", "informations", "actualite", "actualites", "news",
+        "documentaire", "documentaires", "documentary", "documentaries", "decouverte", "decouvertes",
+        "sport", "sports", "football", "sportif", "sportive",
+        "cinema", "film", "films", "movie", "movies", "serie", "series", "drama", "drame",
+        "enfant", "enfants", "kids", "kid", "jeunesse", "dessin", "animation", "famille", "family",
+        "musique", "music", "concert", "concerts",
+        "divertissement", "entertainment", "general", "generale", "generaliste", "divers",
+        "cuisine", "voyage", "voyages", "style", "mode", "lifestyle", "nature", "histoire",
+        "science", "sciences", "religion", "islam", "coran", "quran",
+        "action", "comedie", "comedy", "horreur", "thriller", "policier", "aventure"
+    ]
+
+    /// Thèmes en arabe (normalisé, sans « ال »).
+    private static let themesArabes: Set<String> = [
+        "اخبار", "اخباري", "اخباريه", "وثائقي", "وثائقيات", "وثائقيه",
+        "رياضه", "رياضي", "رياضيه", "افلام", "فيلم", "مسلسل", "مسلسلات", "دراما",
+        "اطفال", "طفل", "كرتون", "موسيقي", "موسيقا", "ترفيه", "ترفيهي",
+        "طبخ", "سفر", "سياحه", "منوعات", "اسلام", "اسلامي", "قران", "اكشن", "كوميدي", "رعب"
+    ]
+
+    /// Vrai si le bouquet doit rester affiché selon le filtre « pays »
+    /// (France + monde arabe). Toujours vrai quand le filtre est sur TOUS.
+    /// Liste blanche : un bouquet est gardé s'il nomme la France/le monde
+    /// arabe (en français, anglais ou arabe) ou s'il est thématique
+    /// (Information, Documentaire, Sport…) ; tout le reste est écarté
+    /// (Bulgarie, Philippines, PPV anglais, etc.).
+    func paysAutorise(_ titre: String) -> Bool {
+        guard settings.countryFilter != "all" else { return true }
+        let jetons = AppModel.jetonsTitre(titre)
+        if !jetons.isDisjoint(with: AppModel.paysAutorises) { return true }
+        if !jetons.isDisjoint(with: AppModel.paysArabes) { return true }
+        if !jetons.isDisjoint(with: AppModel.themesAutorises) { return true }
+        if !jetons.isDisjoint(with: AppModel.themesArabes) { return true }
+        // Noms collés (ex. « FRANCEONAIR », « ARABICFHD ») : recherche par
+        // sous-chaîne sur quelques mots clés sûrs.
+        let t = AppModel.normaliserTitre(titre)
+        for w in ["france", "francais", "francophone", "arabe", "arabic", "maroc", "algerie",
+                  "tunisie", "egypte", "saoudi", "saoudite", "emirat", "liban", "syrie", "palestin"] {
             if t.contains(w) { return true }
         }
         return false
     }
 
-    /// Vrai si le bouquet doit rester affiché selon le filtre « pays »
-    /// (France + monde arabe). Toujours vrai quand le filtre est sur TOUS.
-    /// Un bouquet thématique sans pays (Information, Documentaire, Sport…)
-    /// reste gardé ; tout pays hors France / monde arabe est écarté, même si
-    /// son titre contient aussi une traduction en arabe.
-    func paysAutorise(_ titre: String) -> Bool {
-        guard settings.countryFilter != "all" else { return true }
-        let t = normaliserTitre(titre)
+    // MARK: - Cache des catégories filtrées (évite de recalculer à chaque rendu)
+    private var memoAllCatGenres: [String: [Genre]] = [:]
+    private var memoVisibleCatGenres: [String: [Genre]] = [:]
+    private var memoLiveRows: [HomeRow]? = nil
 
-        // 1) France / francophonie ou monde arabe nommé explicitement.
-        let autorises: Set<String> = [
-            // France
-            "france", "francais", "francaise", "french", "fr", "francophone", "francophonie",
-            // Monde arabe (latin)
-            "arabe", "arabes", "arab", "arabs", "arabic", "arabia", "arabian", "arabi", "arabie",
-            "maghreb", "maghrebin", "maghrebine",
-            "maroc", "marocain", "marocaine", "morocco",
-            "algerie", "algerien", "algerienne", "algeria",
-            "tunisie", "tunisien", "tunisienne", "tunisia",
-            "libye", "libya", "egypte", "egyptien", "egyptienne", "egypt", "soudan", "sudan",
-            "mauritanie", "mauritania", "somalie", "somalia", "djibouti", "comores", "comoros",
-            "saoudi", "saoudite", "saudi", "emirats", "emirates", "uae", "dubai", "dubai", "abudhabi",
-            "qatar", "koweit", "kuwait", "bahrein", "bahrain", "oman", "yemen", "jordanie", "jordan",
-            "liban", "lebanon", "syrie", "syria", "irak", "iraq", "palestine", "palestinien",
-            "mena", "beur", "cham"
-        ]
-        // Monde arabe (arabe normalisé : أ→ا, ة→ه, ى→ي)
-        let autorisesAr: Set<String> = [
-            "فرنسا", "فرنسي", "فرنسيه", "عرب", "عربي", "عربيه", "العربيه", "العرب", "الخليج", "خليجي",
-            "المغرب", "المغربي", "المغربيه", "الجزائر", "الجزائري", "الجزائريه",
-            "تونس", "التونسي", "التونسيه", "ليبيا", "الليبيه", "مصر", "المصري", "المصريه",
-            "السودان", "السوداني", "موريتانيا", "الصومال", "جيبوتي", "جزر القمر",
-            "السعوديه", "السعودي", "سعودي", "الامارات", "الاماراتيه", "دبي", "ابوظبي",
-            "قطر", "الكويت", "البحرين", "عمان", "اليمن", "اليمني", "الاردن", "الاردني",
-            "لبنان", "اللبناني", "سوريا", "السوري", "العراق", "العراقي", "فلسطين", "الفلسطينيه", "فلسطيني"
-        ]
-        if contientMot(t, autorises) || contientMot(t, autorisesAr) { return true }
-
-        // 2) Pays ou zone hors France / monde arabe → écarté.
-        let interdits: Set<String> = [
-            "bulgarie", "bulgaria", "bulgare", "philippines", "philippine", "filipino", "pinoys", "pinoy",
-            "malaisie", "malaysia", "malay", "colombie", "colombia", "colombian", "latin", "latino", "latina",
-            "latinoamerica", "amerique", "america", "amérique", "usa", "canada", "mexique", "mexico",
-            "bresil", "brazil", "argentine", "argentina", "chili", "chile", "perou", "peru", "venezuela",
-            "equateur", "bolivie", "uruguay", "paraguay", "cuba", "caraibes", "caraibe", "caribbean",
-            "espagne", "spain", "espana", "italie", "italy", "italia", "allemagne", "germany", "deutsch",
-            "autriche", "austria", "suisse", "switzerland", "belgique", "belgium", "belgie",
-            "paysbas", "netherlands", "holland", "hollande", "angleterre", "england", "royaumeuni",
-            "uk", "gbras", "britain", "british", "irlande", "ireland", "portugal", "grece", "greece",
-            "turquie", "turkey", "turk", "russie", "russia", "ukraine", "pologne", "poland",
-            "roumanie", "romania", "hongrie", "hungary", "serbie", "serbia", "croatie", "croatia",
-            "slovenie", "slovaquie", "bosnie", "macedoine", "albanie", "albania", "kosovo", "moldavie",
-            "bielorussie", "estonie", "lettonie", "lituanie", "suede", "sweden", "norvege", "norway",
-            "danemark", "denmark", "finlande", "finland", "islande", "iceland", "baltique", "baltics",
-            "balkans", "balkan", "exyou", "exyu", "nordic", "scandinavie", "europe", "europa",
-            "asie", "asia", "asiatique", "afrique", "africa", "africain", "australie", "australia",
-            "nouvellezelande", "newzealand", "chine", "china", "chinois", "japon", "japan", "coree",
-            "korea", "inde", "india", "indien", "pakistan", "bangladesh", "srilanka", "nepal",
-            "afghanistan", "indonesie", "indonesia", "thailande", "thailand", "vietnam", "vietnamese",
-            "birmanie", "myanmar", "cambodge", "laos", "singapour", "singapore", "hongkong", "taiwan",
-            "mongolie", "kazakhstan", "ouzbekistan", "azerbaidjan", "georgie", "armenie", "israel",
-            "iran", "nigeria", "ghana", "kenya", "ethiopie", "ethiopia", "tanzanie", "tanzania",
-            "senegal", "cameroun", "cameroon", "cotedivoire", "ivoire", "guinee", "guinea",
-            "burkina", "benin", "togo", "niger", "tchad", "chad", "congo", "gabon", "madagascar",
-            "rwanda", "ouganda", "uganda", "zimbabwe", "zambie", "zambia", "mozambique", "angola",
-            "namibie", "botswana", "malawi", "mali", "international", "internationale", "int"
-        ]
-        let interditsAr: Set<String> = [
-            "بلغاريا", "الفلبين", "ماليزيا", "كولومبيا", "اللاتينيه", "لاتينيه", "لاتيني", "اللاتيني",
-            "اسبانيا", "ايطاليا", "المانيا", "بريطانيا", "انجلترا", "امريكا", "كندا", "المكسيك",
-            "البرازيل", "الارجنتين", "تشيلي", "بيرو", "فنزويلا", "البرتغال", "بولندا", "اوكرانيا",
-            "روسيا", "تركيا", "اليونان", "رومانيا", "البانيا", "النمسا", "بلجيكا", "هولندا", "السويد",
-            "النرويج", "الدنمارك", "فنلندا", "سويسرا", "المجر", "التشيك", "سلوفاكيا", "سلوفينيا",
-            "كرواتيا", "صربيا", "البوسنه", "مقدونيا", "قبرص", "الهند", "باكستان", "بنغلاديش",
-            "اندونيسيا", "تايلاند", "فيتنام", "الصين", "اليابان", "كوريا", "استراليا", "نيوزيلندا",
-            "نيجيريا", "غانا", "كينيا", "افريقيا", "اسيا", "اوروبا", "اوربا", "اسرائيل", "ايران"
-        ]
-        if contientMot(t, interdits) || contientMot(t, interditsAr) { return false }
-
-        // 3) Bouquet thématique sans pays (Information, Documentaire, Sport,
-        //    Cinéma, Enfants…) : considéré français/international, gardé.
-        return true
+    private func invalidateBouquetCaches() {
+        memoAllCatGenres = [:]
+        memoVisibleCatGenres = [:]
+        memoLiveRows = nil
     }
 
     /// Toutes les catégories d'une section (même masquées), dans l'ordre choisi.
     func allCatGenres(_ section: String) -> [Genre] {
+        if let cached = memoAllCatGenres[section] { return cached }
         let key = section == "tv" ? "live" : section
         var list = visibleGenres(genresFor(section)).filter { paysAutorise($0.title) }
         if let ordre = catOrder[key], !ordre.isEmpty {
@@ -1048,6 +1058,7 @@ final class AppModel: ObservableObject {
                 return ra < rb
             }.map { $0.g }
         }
+        memoAllCatGenres[section] = list
         return list
     }
 
@@ -1055,9 +1066,11 @@ final class AppModel: ObservableObject {
     /// filtre anti-adult, catégories masquées retirées, ordre personnalisé,
     /// et filtre « favorites » quand il est activé depuis le menu de gauche.
     func visibleCatGenres(_ section: String) -> [Genre] {
+        if let cached = memoVisibleCatGenres[section] { return cached }
         let key = section == "tv" ? "live" : section
         var list = allCatGenres(section).filter { !catHidden.contains(key + ":" + $0.id) }
         if favFilterActive { list = list.filter { isFavCat(section, $0.id) } }
+        memoVisibleCatGenres[section] = list
         return list
     }
 
@@ -1079,6 +1092,7 @@ final class AppModel: ObservableObject {
     func toggleFavFilter() {
         favFilterActive.toggle()
         UserDefaults.standard.set(favFilterActive, forKey: "fav.filter")
+        invalidateBouquetCaches()
     }
 
     /// Déplace une catégorie en tête (haut) ou en fin (bas) de sa section.
@@ -1191,6 +1205,7 @@ final class AppModel: ObservableObject {
     }
 
     func liveRows() -> [HomeRow] {
+        if let cached = memoLiveRows { return cached }
         var rows: [HomeRow] = [
             HomeRow(id: "fav", title: "FAVORITE", isCat: false),
             HomeRow(id: "*", title: "ALL", isCat: false),
@@ -1198,6 +1213,7 @@ final class AppModel: ObservableObject {
         for g in visibleCatGenres("live") {
             rows.append(HomeRow(id: g.id, title: g.title, isCat: true))
         }
+        memoLiveRows = rows
         return rows
     }
 
