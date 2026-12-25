@@ -18,6 +18,7 @@ struct StbEmuTVApp: App {
 
 struct RootView: View {
     @EnvironmentObject var app: AppModel
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         ZStack(alignment: .topLeading) {
@@ -45,6 +46,14 @@ struct RootView: View {
         .fullScreenCover(item: $app.player) { item in
             PlayerView(item: item)
                 .environmentObject(app)
+        }
+        .onAppear { Veille.shared.activer() }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active {
+                Veille.shared.activer()
+            } else if phase == .background {
+                Veille.shared.desactiver()
+            }
         }
     }
 

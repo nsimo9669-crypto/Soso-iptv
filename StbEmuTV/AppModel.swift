@@ -137,8 +137,9 @@ final class AppModel: ObservableObject {
     private var streamCache: [String: (stream: ResolvedStream, at: Date)] = [:]
     private let cacheLock = NSLock()
 
-    // Reprise de lecture (VOD / épisodes)
-    private var resumeMap: [String: Double] = [:]
+    // Reprise de lecture (VOD / épisodes) — publiée pour que les écrans
+    // (affiches, fiches, épisodes) montrent la progression dès qu'elle change.
+    @Published private var resumeMap: [String: Double] = [:]
 
     static let sections = ["live", "vod", "series"]
 

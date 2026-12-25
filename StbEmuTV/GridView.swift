@@ -159,7 +159,8 @@ struct GridView: View {
                         let idx = startIdx + off
                         PosterView(item: it,
                                    selected: idx == sel,
-                                   favorite: app.isFav(section, it.id))
+                                   favorite: app.isFav(section, it.id),
+                                   progress: progression(it))
                     }
                 }
             } else {
@@ -224,6 +225,23 @@ struct GridView: View {
         )
     }
 
+    /// Avancement de lecture d'un film (0 à 1) quand sa durée est connue.
+    private func progression(_ it: CatalogItem) -> Double? {
+        let r = app.resumePosition(for: it.id)
+        guard r > 10 else { return nil }
+        guard let minutes = it.duration, minutes > 0 else { return nil }
+        return min(1, r / (Double(minutes) * 60))
+    }
+
+    private func timeString(_ s: Double) -> String {
+        let total = max(0, Int(s))
+        let h = total / 3600
+        let m = (total % 3600) / 60
+        let sec = total % 60
+        if h > 0 { return String(format: "%d:%02d:%02d", h, m, sec) }
+        return String(format: "%02d:%02d", m, sec)
+    }
+
     private func subtitle(_ it: CatalogItem) -> String {
         var parts: [String] = []
         if let y = it.year { parts.append(String(y)) }
@@ -267,6 +285,15 @@ struct GridView: View {
                         }
                         if !d.desc.isEmpty {
                             line("Description: ", d.desc)
+                        }
+                        if app.resumePosition(for: d.id) > 10 {
+                            HStack(spacing: 9) {
+                                Image(systemName: "play.fill")
+                                    .font(.system(size: 18, weight: .bold))
+                                Text("Reprendre à " + timeString(app.resumePosition(for: d.id)))
+                                    .font(.system(size: 22, weight: .bold))
+                            }
+                            .foregroundColor(Color(hex: 0xFFD700))
                         }
                     }
                     .frame(width: 496, alignment: .leading)

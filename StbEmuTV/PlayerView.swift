@@ -42,7 +42,8 @@ struct PlayerView: View {
     /// Choix de reprise pour un film / un épisode : rien ne démarre avant.
     @State private var repriseDialog: Bool = false
     @State private var repriseCible: Double = 0
-    @FocusState private var dialogFocus: Int?
+    /// Bouton choisi dans le dialogue de reprise (0 = reprendre, 1 = début).
+    @State private var repriseSel: Int = 0
     @State private var osdTaskToken = UUID()
 
     private struct MenuOption {
@@ -84,12 +85,14 @@ struct PlayerView: View {
             .frame(width: geo.size.width, height: geo.size.height)
         }
         .ignoresSafeArea()
-        .navigationSonore(actif: !repriseDialog, alternance: son,
-                          onSelect: activateSelected,
+        .navigationSonore(alternance: son,
+                          onSelect: {
+                              if repriseDialog { validerChoixReprise() } else { activateSelected() }
+                          },
                           onMove: { dir in
-                              handle(dir)
+                              if repriseDialog { moveReprise(dir) } else { handle(dir) }
                           })
-        .onPlayPauseCommand { engine.toggle() }
+        .onPlayPauseCommand { if !repriseDialog { engine.toggle() } }
         .onExitCommand {
             quit()
         }
@@ -146,39 +149,61 @@ struct PlayerView: View {
                     .font(.system(size: 22, weight: .medium))
                     .foregroundColor(.white.opacity(0.6))
             }
-            HStack(spacing: 26) {
-                Button {
-                    validerReprise(true)
-                } label: {
-                    Text("REPRENDRE À \(timeString(repriseCible))")
-                        .font(.system(size: 24, weight: .bold))
-                        .foregroundColor(Color(hex: 0x0A2A6B))
-                        .padding(.horizontal, 30).padding(.vertical, 18)
-                        .background(Color.white, in: RoundedRectangle(cornerRadius: 12))
-                }
-                .buttonStyle(BoutonSansEffet())
-                .focused($dialogFocus, equals: 0)
-
-                Button {
-                    validerReprise(false)
-                } label: {
-                    Text("DEPUIS LE DÉBUT")
-                        .font(.system(size: 24, weight: .bold))
-                        .foregroundColor(.white)
-                        .padding(.horizontal, 30).padding(.vertical, 18)
-                        .background(Color(hex: 0x1A54D6), in: RoundedRectangle(cornerRadius: 12))
-                        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.white.opacity(0.35), lineWidth: 1.5))
-                }
-                .buttonStyle(BoutonSansEffet())
-                .focused($dialogFocus, equals: 1)
+            HStack(spacing: 30) {
+                boutonReprise("REPRENDRE À \(timeString(repriseCible))",
+                              symbole: "play.fill", choisi: repriseSel == 0)
+                boutonReprise("DEPUIS LE DÉBUT", symbole: "backward.end.fill",
+                              choisi: repriseSel == 1)
             }
+            Text("◀ ▶ pour choisir  ·  OK pour valider")
+                .font(.system(size: 18, weight: .semibold))
+                .foregroundColor(.white.opacity(0.55))
         }
         .padding(52)
-        .background(RoundedRectangle(cornerRadius: 24).fill(Color.black.opacity(0.82)))
+        .background(RoundedRectangle(cornerRadius: 24).fill(Color.black.opacity(0.86)))
         .overlay(RoundedRectangle(cornerRadius: 24).stroke(Color.white.opacity(0.18), lineWidth: 1))
-        .onAppear {
-            DispatchQueue.main.async { dialogFocus = 0 }
+    }
+
+    /// Un bouton du dialogue de reprise : celui qui est choisi est blanc avec
+    /// un liseré doré épais et légèrement agrandi, l'autre reste bleu foncé.
+    /// Le curseur est ainsi visible en permanence sur l'un des deux boutons.
+    private func boutonReprise(_ titre: String, symbole: String, choisi: Bool) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: symbole)
+                .font(.system(size: 24, weight: .heavy))
+            Text(titre)
+                .font(.system(size: 24, weight: .bold))
+                .lineLimit(1)
         }
+        .foregroundColor(choisi ? Color(hex: 0x0A2A6B) : .white.opacity(0.85))
+        .padding(.horizontal, 30)
+        .padding(.vertical, 18)
+        .background(
+            RoundedRectangle(cornerRadius: 12).fill(choisi ? Color.white : Color(hex: 0x1A54D6))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 12)
+                .stroke(choisi ? Color(hex: 0xFFD700) : Color.white.opacity(0.25),
+                        lineWidth: choisi ? 5 : 1.5)
+        )
+        .scaleEffect(choisi ? 1.06 : 1.0)
+        .shadow(color: Color(hex: 0xFFD700).opacity(choisi ? 0.45 : 0), radius: 14)
+        .animation(.easeOut(duration: 0.12), value: choisi)
+    }
+
+    private func moveReprise(_ dir: MoveCommandDirection) {
+        switch dir {
+        case .left, .up:
+            repriseSel = max(0, repriseSel - 1)
+        case .right, .down:
+            repriseSel = min(1, repriseSel + 1)
+        default:
+            break
+        }
+    }
+
+    private func validerChoixReprise() {
+        validerReprise(repriseSel == 0)
     }
 
     private func validerReprise(_ reprendre: Bool) {
@@ -187,7 +212,6 @@ struct PlayerView: View {
             repriseCible = 0
         }
         repriseDialog = false
-        dialogFocus = nil
         lancerFlux()
         showOsdTemporarily(seconds: dureeOsd())
     }
@@ -646,9 +670,9 @@ struct PlayerView: View {
             let r = key.isEmpty ? 0 : app.resumePosition(for: key)
             if r > 10 {
                 repriseCible = r
+                repriseSel = 0
                 repriseDialog = true
                 showOsdTemporarily(seconds: 5)
-                DispatchQueue.main.async { dialogFocus = 0 }
                 return
             }
         }
@@ -859,8 +883,15 @@ struct PlayerView: View {
 
     private func persistPosition() {
         let key = item.resumeKey
-        guard !key.isEmpty, engine.started, engine.isPlaying else { return }
+        guard !key.isEmpty, engine.started else { return }
         let p = engine.position
+        let d = engine.duration
+        // Film ou épisode terminé : la reprise est effacée (il sera relu
+        // depuis le début la prochaine fois).
+        if d > 60, p >= d * 0.97 {
+            app.clearResume(for: key)
+            return
+        }
         if p > 15 {
             app.saveResume(for: key, seconds: p)
         }

@@ -518,6 +518,8 @@ struct PosterView: View {
     var width: CGFloat = 198
     var height: CGFloat = 273
     var corner: CGFloat = 9
+    /// Avancement de la lecture (0 à 1) : barre dorée en bas de l'affiche.
+    var progress: Double? = nil
     @State private var image: UIImage? = nil
 
     var body: some View {
@@ -544,6 +546,17 @@ struct PosterView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
                 .padding(.top, 7.5)
                 .padding(.trailing, 7.5)
+            if let p = progress, p > 0 {
+                GeometryReader { geo in
+                    ZStack(alignment: .leading) {
+                        Color.black.opacity(0.55)
+                        Color(hex: 0xFFD700)
+                            .frame(width: max(3, geo.size.width * CGFloat(min(max(p, 0), 1))))
+                    }
+                }
+                .frame(height: 7)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+            }
         }
         .frame(width: width, height: height)
         .clipShape(RoundedRectangle(cornerRadius: corner))

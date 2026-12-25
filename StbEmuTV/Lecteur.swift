@@ -79,8 +79,6 @@ final class Lecteur: NSObject, ObservableObject {
         super.init()
         avPlayer.automaticallyWaitsToMinimizeStalling = true
         avPlayer.preventsDisplaySleepDuringVideoPlayback = true
-        // Force le maintien actif pour éviter la mise en veille de l'interface
-        UIApplication.shared.isIdleTimerDisabled = true
         avPlayer.actionAtItemEnd = .pause
         vlc.resolveFresh = { [weak self] in
             guard let self else { return nil }
@@ -361,8 +359,6 @@ final class Lecteur: NSObject, ObservableObject {
     func stop() {
         annulerRelance()
         arreterMinuteur()
-        // Réactive la mise en veille normale en quittant
-        UIApplication.shared.isIdleTimerDisabled = false
         utiliseAV = false
         avPlayer.pause()
         avPlayer.replaceCurrentItem(with: nil)
