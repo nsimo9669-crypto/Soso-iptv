@@ -951,121 +951,15 @@ final class AppModel: ObservableObject {
         return t
     }
 
-    /// Jetons normalisés du titre ; pour l'arabe, ajoute aussi la forme sans
-    /// « ال » (المغربية → مغربيه) pour comparer facilement.
-    private static func jetonsTitre(_ titre: String) -> Set<String> {
-        let t = normaliserTitre(titre)
-        var out = Set<String>()
-        for tok in t.components(separatedBy: CharacterSet.alphanumerics.inverted) where !tok.isEmpty {
-            out.insert(tok)
-            let estArabe = tok.unicodeScalars.contains { $0.value >= 0x0600 && $0.value <= 0x06FF }
-            if estArabe, tok.hasPrefix("ال"), tok.count > 3 {
-                out.insert(String(tok.dropFirst(2)))
-            }
-        }
-        return out
-    }
-
-    /// France / francophonie (latin), monde arabe (latin).
-    private static let paysAutorises: Set<String> = [
-        "france", "francais", "francaise", "francaises", "french", "fr", "francophone", "francophonie",
-        "tf1", "m6", "tmctv", "w9", "arte", "canal", "bfmtv", "cnews", "lci", "rmc", "rtl",
-        "arabe", "arabes", "arab", "arabs", "arabic", "arabia", "arabian", "arabi", "arabie",
-        "maghreb", "maghrebin", "maghrebine", "mena", "beur", "cham",
-        "maroc", "marocain", "marocaine", "morocco", "algerie", "algerien", "algerienne", "algeria",
-        "tunisie", "tunisien", "tunisienne", "tunisia", "libye", "libya",
-        "egypte", "egyptien", "egyptienne", "egypt", "soudan", "sudan",
-        "mauritanie", "mauritania", "somalie", "somalia", "djibouti",
-        "saoudi", "saoudite", "saudi", "ksa", "emirats", "emirates", "uae", "dubai", "abudhabi",
-        "qatar", "koweit", "kuwait", "bahrein", "bahrain", "oman", "yemen",
-        "jordanie", "jordan", "liban", "lebanon", "syrie", "syria", "irak", "iraq",
-        "palestine", "palestinien", "palestinienne"
-    ]
-
-    /// Monde arabe en arabe (normalisé : أ→ا, ة→ه, ى→ي, sans « ال »).
-    private static let paysArabes: Set<String> = [
-        "فرنسا", "فرنسي", "فرنسيه",
-        "عرب", "عربي", "عربيه", "خليج", "خليجي",
-        "مغرب", "مغربي", "مغربيه", "جزائر", "جزائري", "جزائريه",
-        "تونس", "تونسي", "تونسيه", "ليبيا", "ليبيه", "مصر", "مصري", "مصريه",
-        "سودان", "سوداني", "موريتانيا", "صومال", "جيبوتي",
-        "سعوديه", "سعودي", "امارات", "اماراتيه", "دبي", "ابوظبي",
-        "قطر", "كويت", "بحرين", "عمان", "يمن", "يمني",
-        "اردن", "اردني", "لبنان", "لبناني", "سوريا", "سوري",
-        "عراق", "عراقي", "فلسطين", "فلسطيني", "فلسطينيه"
-    ]
-
-    /// Pays, zones et ligues étrangères reconnus (latin) : écartés par le
-    /// filtre « France + monde arabe ».
-    private static let paysEtrangers: Set<String> = [
-        "bulgarie", "bulgaria", "bulgare", "philippines", "philippine", "filipino", "pinoys", "pinoy",
-        "malaisie", "malaysia", "malay", "colombie", "colombia", "colombian", "latin", "latino", "latina",
-        "latinoamerica", "amerique", "america", "usa", "canada", "mexique", "mexico",
-        "bresil", "brazil", "argentine", "argentina", "chili", "chile", "perou", "peru", "venezuela",
-        "equateur", "bolivie", "uruguay", "paraguay", "cuba", "caraibes", "caraibe", "caribbean",
-        "espagne", "spain", "espana", "italie", "italy", "italia", "allemagne", "germany", "deutsch",
-        "autriche", "austria", "suisse", "switzerland", "belgique", "belgium", "belgie",
-        "paysbas", "netherlands", "holland", "hollande", "angleterre", "england", "royaumeuni",
-        "uk", "gb", "britain", "british", "irlande", "ireland", "portugal", "grece", "greece",
-        "turquie", "turkey", "turk", "russie", "russia", "ukraine", "pologne", "poland",
-        "roumanie", "romania", "hongrie", "hungary", "serbie", "serbia", "croatie", "croatia",
-        "slovenie", "slovaquie", "bosnie", "macedoine", "albanie", "albania", "kosovo", "moldavie",
-        "bielorussie", "estonie", "lettonie", "lituanie", "suede", "sweden", "norvege", "norway",
-        "danemark", "denmark", "finlande", "finland", "islande", "iceland", "baltique", "baltics",
-        "balkans", "balkan", "exyu", "exyou", "nordic", "scandinavie", "europe", "europa",
-        "asie", "asia", "asiatique", "afrique", "africa", "africain", "australie", "australia",
-        "nouvellezelande", "newzealand", "chine", "china", "chinois", "japon", "japan", "coree",
-        "korea", "inde", "india", "indien", "pakistan", "bangladesh", "srilanka", "nepal",
-        "afghanistan", "indonesie", "indonesia", "thailande", "thailand", "vietnam", "vietnamese",
-        "birmanie", "myanmar", "cambodge", "laos", "singapour", "singapore", "hongkong", "taiwan",
-        "mongolie", "kazakhstan", "ouzbekistan", "azerbaidjan", "georgie", "armenie", "israel",
-        "iran", "nigeria", "ghana", "kenya", "ethiopie", "ethiopia", "tanzanie", "senegal",
-        "cameroun", "cameroon", "cotedivoire", "guinee", "guinea", "burkina", "benin", "togo",
-        "niger", "tchad", "chad", "congo", "gabon", "madagascar", "rwanda", "ouganda", "uganda",
-        "zimbabwe", "zambie", "zambia", "mozambique", "angola", "namibie", "botswana", "malawi",
-        "mali", "international", "internationale",
-        // Ligues et compétitions étrangères courantes
-        "ppv", "laliga", "premier", "premiership", "championship", "epl", "bundesliga",
-        "eredivisie", "nfl", "nba", "mlb", "nhl", "ufc", "wwe", "gaa", "gaahq"
-    ]
-
-    /// Pays étrangers en arabe (formes normalisées).
-    private static let paysEtrangersArabes: Set<String> = [
-        "بلغاريا", "الفلبين", "ماليزيا", "كولومبيا", "اللاتينيه", "لاتينيه", "لاتيني", "اللاتيني",
-        "اسبانيا", "ايطاليا", "المانيا", "بريطانيا", "انجلترا", "امريكا", "كندا", "المكسيك",
-        "البرازيل", "الارجنتين", "تشيلي", "بيرو", "فنزويلا", "البرتغال", "بولندا", "اوكرانيا",
-        "روسيا", "تركيا", "اليونان", "رومانيا", "البانيا", "النمسا", "بلجيكا", "هولندا", "السويد",
-        "النرويج", "الدنمارك", "فنلندا", "سويسرا", "المجر", "التشيك", "سلوفاكيا", "سلوفينيا",
-        "كرواتيا", "صربيا", "البوسنه", "مقدونيا", "قبرص", "الهند", "باكستان", "بنغلاديش",
-        "اندونيسيا", "تايلاند", "فيتنام", "الصين", "اليابان", "كوريا", "استراليا", "نيوزيلندا",
-        "نيجيريا", "غانا", "كينيا", "افريقيا", "اسيا", "اوروبا", "اوربا", "اسرائيل", "ايران"
-    ]
-
-    /// Vrai si le bouquet doit rester affiché selon le filtre « pays »
-    /// (France + monde arabe). Toujours vrai quand le filtre est sur TOUS.
-    /// Non destructif : France/monde arabe toujours gardés ; seuls les pays,
-    /// zones et ligues étrangères reconnus sont écartés ; un nom inconnu ou
-    /// thématique (Documentaire, Information, Sport, Cinéma…) reste affiché.
+    /// Filtre pays : délègue à CountryFilter (le filtre de Haizer, 2.51,
+    /// mots entiers, exclusion prioritaire, non reconnu masqué, mémoïsé).
+    /// TOUS ne filtre rien.
     func paysAutorise(_ titre: String) -> Bool {
         guard settings.countryFilter != "all" else { return true }
-        let jetons = AppModel.jetonsTitre(titre)
-        // 1) France / monde arabe nommé explicitement (latin ou arabe).
-        if !jetons.isDisjoint(with: AppModel.paysAutorises) { return true }
-        if !jetons.isDisjoint(with: AppModel.paysArabes) { return true }
-        let t = AppModel.normaliserTitre(titre)
-        for w in ["france", "francais", "francophone", "arabe", "arabic", "maroc", "algerie",
-                  "tunisie", "egypte", "saoudi", "saoudite", "emirat", "liban", "syrie", "palestin"] {
-            if t.contains(w) { return true }
+        switch CountryFilter.verdict(titre) {
+        case .garde: return true
+        case .ecarte, .inconnu: return false
         }
-        // 2) Pays / zone / ligue étrangère reconnue → écarté.
-        if !jetons.isDisjoint(with: AppModel.paysEtrangers) { return false }
-        if !jetons.isDisjoint(with: AppModel.paysEtrangersArabes) { return false }
-        for w in ["bulgaria", "philippines", "malaysia", "colombia", "latino", "laliga",
-                  "premierleague", "championship", "bundesliga", "eredivisie"] {
-            if t.contains(w) { return false }
-        }
-        // 3) Nom inconnu ou thématique → gardé.
-        return true
     }
 
     // MARK: - Cache des catégories filtrées (évite de recalculer à chaque rendu)
