@@ -1,18 +1,18 @@
 import Foundation
 
-struct Genre: Identifiable, Hashable {
+struct Genre: Identifiable, Hashable, Codable {
     let id: String
     let title: String
 }
 
-struct EPGProgram: Hashable {
+struct EPGProgram: Hashable, Codable {
     let start: TimeInterval
     let stop: TimeInterval
     let title: String
     let desc: String
 }
 
-struct TVChannel: Identifiable, Hashable {
+struct TVChannel: Identifiable, Hashable, Codable {
     let id: String
     let name: String
     let logoText: String
@@ -23,20 +23,20 @@ struct TVChannel: Identifiable, Hashable {
     var epgNow: EPGProgram?
 }
 
-struct Episode: Identifiable, Hashable {
+struct Episode: Identifiable, Hashable, Codable {
     let id: String
     let title: String
     let duration: Int?
     let cmd: String
 }
 
-struct Season: Identifiable, Hashable {
+struct Season: Identifiable, Hashable, Codable {
     var id: Int { number }
     let number: Int
     let episodes: [Episode]
 }
 
-struct CatalogItem: Identifiable, Hashable {
+struct CatalogItem: Identifiable, Hashable, Codable {
     let id: String
     let name: String
     var year: Int? = nil
@@ -78,8 +78,10 @@ struct PlayItem: Identifiable {
     let id = UUID()
     let title: String
     let subtitle: String
-    let url: URL?
     let isLive: Bool
+    let section: String
+    var directURL: URL? = nil
+    var item: CatalogItem? = nil
     var channels: [PlayerChannel] = []
     var startIndex: Int = 0
 }

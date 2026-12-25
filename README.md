@@ -20,7 +20,15 @@ Projet tvOS autonome (SwiftUI + XcodeGen) reproduisant l'interface de StbEmuTV P
 
 ## Compilation
 
-Workflow GitHub Actions `build-ipa.yml` : `xcodegen generate` puis `xcodebuild -sdk appletvos`.
+Workflow GitHub Actions `build-ipa.yml` : `xcodegen generate`, `pod install` (TVVLCKit / libVLC) puis `xcodebuild -sdk appletvos`.
 
-- `project.yml` : cible `StbEmuTV` (tvOS 15.0), identifiant `com.scane.stbemutv`, icône `BrandAssets`
+- `project.yml` : cible `StbEmuTV` (tvOS 17.0), identifiant `com.scane.stbemutv`, icône `BrandAssets`
+- `Podfile` : TVVLCKit (libVLC) pour lire tous les flux IPTV (MPEG-TS, MKV, RTMP, en-têtes MAG)
 - `StbEmuTV/` : sources SwiftUI, ressources (images, démo vidéo) et catalogue d'assets
+
+
+## Nouveautés v1.3
+
+- Lecture libVLC (TVVLCKit) pour le direct, l'aperçu et le plein écran (tous formats, en-têtes MAG).
+- Navigation télécommande : flèches gauche/droite changent d'onglet directement depuis la liste ; listes fenêtrées, fluides.
+- Catalogue complet en cache disque, chargé instantanément, puis actualisé en parallèle (LIVE/VOD/SERIE).

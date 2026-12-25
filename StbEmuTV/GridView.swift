@@ -8,31 +8,57 @@ struct GridView: View {
 
     @State private var viewMode: ViewMode = .grid
     @State private var sel: Int = 0
+    @State private var area: Area = .list
     @State private var toolIdx: Int = 0
     @State private var favOnly: Bool = false
     @State private var sortMode: Int = 0
     @State private var showSearch = false
-    @FocusState private var focus: GridFocus?
+    @FocusState private var focused: Bool
 
     enum ViewMode { case grid, list }
-    enum GridFocus: Hashable {
-        case tool(Int)
-        case poster(Int)
-    }
+    enum Area { case list, tools }
+
+    private let cols = 4
 
     private var items: [CatalogItem] { app.gridItems }
 
+    private var tools: [(String, String, String)] {
+        [
+            ("arrow.left", "Back", "back"),
+            ("magnifyingglass", "Search", "search"),
+            ("star", "Favorite", "fav"),
+            ("arrow.up.arrow.down", "Sorting", "sort"),
+            ("list.bullet", viewMode == .grid ? "LIST" : "GRID", "view"),
+        ]
+    }
+
     var body: some View {
         ZStack(alignment: .topLeading) {
-            detailBackground
-            HeaderView(section: section == "vod" ? "VOD" : "SERIES", title: headerTitle)
-            toolbar
-            content
-            counter
-            detailPanel
+            Button {
+                activateSelected()
+            } label: {
+                ZStack(alignment: .topLeading) {
+                    Color.clear
+                        .frame(width: 1280, height: 720)
+                        .contentShape(Rectangle())
+                    detailBackground
+                    HeaderView(section: section == "vod" ? "VOD" : "SERIES", title: headerTitle)
+                    toolbar
+                    content
+                    counter
+                    detailPanel
+                }
+                .frame(width: 1280, height: 720, alignment: .topLeading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(PlainButtonStyle())
+            .focused($focused)
+            .focusEffectDisabled()
+            .onMoveCommand { dir in move(dir) }
         }
+        .frame(width: 1280, height: 720, alignment: .topLeading)
         .onExitCommand { app.back() }
-        .sheet(isPresented: $showSearch) {
+        .sheet(isPresented: $showSearch, onDismiss: { refocus() }) {
             SearchSheet(section: section) { item in
                 showSearch = false
                 if let i = items.firstIndex(where: { $0.id == item.id }) {
@@ -41,14 +67,30 @@ struct GridView: View {
                 }
             }
         }
-        .onChange(of: focus) { f in
-            if case .poster(let i) = f {
-                sel = i
-                if i >= 0 && i < items.count { app.selectItem(items[i]) }
-            } else if case .tool(let t) = f {
-                toolIdx = t
-            }
+        .onAppear {
+            DispatchQueue.main.async { focused = true }
+            clampSelection()
         }
+        .onChange(of: app.gridItems.count) { _ in
+            clampSelection()
+        }
+    }
+
+    private func refocus() {
+        DispatchQueue.main.async { focused = true }
+    }
+
+    private func clampSelection() {
+        let count = items.count
+        if count == 0 { sel = 0 } else { sel = min(max(0, sel), count - 1) }
+        app.selectItem(items.isEmpty ? CatalogItem(id: "", name: "") : items[sel])
+    }
+
+    private func selectIndex(_ newIndex: Int) {
+        let count = items.count
+        guard count > 0 else { sel = 0; return }
+        sel = min(max(0, newIndex), count - 1)
+        app.selectItem(items[sel])
     }
 
     private var headerTitle: String {
@@ -69,26 +111,17 @@ struct GridView: View {
     }
 
     private var toolbar: some View {
-        let itemsDef: [(String, String, String)] = [
-            ("arrow.left", "Back", "back"),
-            ("magnifyingglass", "Search", "search"),
-            ("star", "Favorite", "fav"),
-            ("arrow.up.arrow.down", "Sorting", "sort"),
-            ("list.bullet", viewMode == .grid ? "LIST" : "GRID", "view"),
-        ]
-        return VStack(spacing: 26) {
-            ForEach(Array(itemsDef.enumerated()), id: \.offset) { idx, it in
-                ToolButton(symbol: it.0, label: it.1, focused: focus == .tool(idx)) {
-                    toolAction(it.2)
-                }
-                .focused($focus, equals: .tool(idx))
+        VStack(spacing: 26) {
+            ForEach(Array(tools.enumerated()), id: \.offset) { idx, it in
+                ToolTile(symbol: it.0, label: it.1, focused: area == .tools && toolIdx == idx)
             }
         }
         .offset(x: 38, y: 92)
     }
 
     private var counter: some View {
-        Text("\(items.isEmpty ? 0 : sel + 1) / \(app.gridTotal > 0 ? app.gridTotal : items.count)")
+        let total = app.gridTotal > 0 ? app.gridTotal : items.count
+        return Text("\(items.isEmpty ? 0 : sel + 1) / \(total)")
             .font(.system(size: 15, weight: .semibold))
             .foregroundColor(Color(hex: 0xDBE8FF))
             .offset(x: 150, y: 720 - 50)
@@ -103,66 +136,63 @@ struct GridView: View {
     }
 
     private var gridContent: some View {
-        let cols = Array(repeating: GridItem(.fixed(132), spacing: 15, alignment: .top), count: 4)
-        return ScrollViewReader { proxy in
-            ScrollView(.vertical, showsIndicators: false) {
-                LazyVGrid(columns: cols, spacing: 18) {
-                    ForEach(Array(items.enumerated()), id: \.element.id) { i, it in
-                        Button {
-                            sel = i
-                            openItem(it)
-                        } label: {
-                            PosterView(item: it,
-                                       selected: focus == .poster(i),
-                                       favorite: app.isFav(section, it.id))
-                        }
-                        .buttonStyle(PlainButtonStyle())
-                        .focused($focus, equals: .poster(i))
-                        .id(i)
+        let all = items
+        let total = all.count
+        let totalRows = total == 0 ? 0 : Int(ceil(Double(total) / Double(cols)))
+        let currentRow = sel / max(1, cols)
+        let startRow = totalRows <= 3 ? 0 : min(max(0, currentRow - 1), totalRows - 3)
+        let endRow = min(totalRows, startRow + 3)
+        let startIdx = startRow * cols
+        let endIdx = min(total, endRow * cols)
+        let slice: [CatalogItem] = startIdx < endIdx ? Array(all[startIdx..<endIdx]) : []
+        let gridCols = Array(repeating: GridItem(.fixed(132), spacing: 15, alignment: .top), count: cols)
+        return ZStack(alignment: .topLeading) {
+            if total > 0 {
+                LazyVGrid(columns: gridCols, spacing: 18) {
+                    ForEach(Array(slice.enumerated()), id: \.element.id) { off, it in
+                        let idx = startIdx + off
+                        PosterView(item: it,
+                                   selected: idx == sel,
+                                   favorite: app.isFav(section, it.id))
                     }
                 }
-                .padding(.vertical, 4)
-            }
-            .frame(width: 574, height: 570, alignment: .topLeading)
-            .offset(x: 150, y: 100)
-            .onChange(of: focus) { f in
-                if case .poster(let i) = f {
-                    withAnimation(.easeOut(duration: 0.12)) { proxy.scrollTo(i, anchor: .center) }
-                }
+            } else {
+                Text("Aucun élément")
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundColor(.white)
+                    .frame(width: 574, height: 80, alignment: .leading)
             }
         }
+        .frame(width: 574, height: 570, alignment: .topLeading)
+        .offset(x: 150, y: 100)
     }
 
     private var listContent: some View {
-        ScrollViewReader { proxy in
-            ScrollView(.vertical, showsIndicators: false) {
-                VStack(spacing: 10) {
-                    ForEach(Array(items.enumerated()), id: \.element.id) { i, it in
-                        Button {
-                            sel = i
-                            openItem(it)
-                        } label: {
-                            listRow(i, it)
-                        }
-                        .buttonStyle(PlainButtonStyle())
-                        .focused($focus, equals: .poster(i))
-                        .id(i)
-                    }
+        let all = items
+        let total = all.count
+        let visibleCount = 7
+        let start = total <= visibleCount ? 0 : min(max(0, sel - 3), total - visibleCount)
+        let end = min(total, start + visibleCount)
+        let slice: [CatalogItem] = start < end ? Array(all[start..<end]) : []
+        return ZStack(alignment: .topLeading) {
+            VStack(spacing: 10) {
+                ForEach(Array(slice.enumerated()), id: \.element.id) { off, it in
+                    let idx = start + off
+                    listRow(it, selected: idx == sel)
                 }
-                .padding(.vertical, 4)
-            }
-            .frame(width: 574, height: 570, alignment: .topLeading)
-            .offset(x: 150, y: 100)
-            .onChange(of: focus) { f in
-                if case .poster(let i) = f {
-                    withAnimation(.easeOut(duration: 0.12)) { proxy.scrollTo(i, anchor: .center) }
+                if total == 0 {
+                    Text("Aucun élément")
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundColor(.white)
+                        .frame(width: 574, height: 80, alignment: .leading)
                 }
             }
         }
+        .frame(width: 574, height: 570, alignment: .topLeading)
+        .offset(x: 150, y: 100)
     }
 
-    private func listRow(_ i: Int, _ it: CatalogItem) -> some View {
-        let isSel = focus == .poster(i)
+    private func listRow(_ it: CatalogItem, selected isSel: Bool) -> some View {
         let fav = app.isFav(section, it.id)
         return HStack(spacing: 14) {
             PosterView(item: it, selected: false, favorite: false, showBadge: false, width: 36, height: 52, corner: 3)
@@ -252,6 +282,61 @@ struct GridView: View {
         }
     }
 
+    private func move(_ dir: MoveCommandDirection) {
+        let toolCount = tools.count
+        let count = items.count
+        switch dir {
+        case .left:
+            if area == .tools {
+                toolIdx = (toolIdx - 1 + toolCount) % toolCount
+            } else if viewMode == .grid && sel % cols != 0 {
+                selectIndex(sel - 1)
+            } else {
+                area = .tools
+                toolIdx = 0
+            }
+        case .right:
+            if area == .tools {
+                area = .list
+            } else if viewMode == .grid && sel % cols != cols - 1 && sel + 1 < count {
+                selectIndex(sel + 1)
+            } else if viewMode == .list && sel + 1 < count {
+                selectIndex(sel + 1)
+            }
+        case .up:
+            if area == .tools {
+                toolIdx = (toolIdx - 1 + toolCount) % toolCount
+            } else if viewMode == .grid {
+                if sel - cols >= 0 { selectIndex(sel - cols) }
+            } else {
+                selectIndex(sel - 1)
+            }
+        case .down:
+            if area == .tools {
+                toolIdx = (toolIdx + 1) % toolCount
+            } else if viewMode == .grid {
+                if sel + cols < count { selectIndex(sel + cols) }
+            } else {
+                selectIndex(sel + 1)
+            }
+        default:
+            break
+        }
+    }
+
+    private func activateSelected() {
+        if area == .tools {
+            let t = tools[toolIdx]
+            area = .list
+            toolAction(t.2)
+            return
+        }
+        let all = items
+        if sel >= 0, sel < all.count {
+            openItem(all[sel])
+        }
+    }
+
     private func toolAction(_ id: String) {
         switch id {
         case "back":
@@ -262,18 +347,22 @@ struct GridView: View {
             favOnly.toggle()
             app.loadGrid(section: section, catId: favOnly ? "fav" : catId)
             sel = 0
+            clampSelection()
         case "sort":
             sortMode = (sortMode + 1) % 3
+            let base = app.gridItems
             if sortMode == 1 {
-                app.gridItems = items.sorted { $0.name < $1.name }
+                app.gridItems = base.sorted { $0.name < $1.name }
             } else if sortMode == 2 {
-                app.gridItems = items.sorted { $0.name > $1.name }
+                app.gridItems = base.sorted { $0.name > $1.name }
             } else {
                 app.loadGrid(section: section, catId: favOnly ? "fav" : catId)
             }
             sel = 0
+            clampSelection()
         case "view":
             viewMode = viewMode == .grid ? .list : .grid
+            clampSelection()
         default:
             break
         }

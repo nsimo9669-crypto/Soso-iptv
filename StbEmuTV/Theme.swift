@@ -33,13 +33,22 @@ func clockNow() -> String {
     hhmmFormatter.string(from: Date())
 }
 
+private var bundleImageCache: [String: UIImage] = [:]
+
 func loadBundleImage(_ name: String, ext: String) -> UIImage? {
+    let key = name + "." + ext
+    if let cached = bundleImageCache[key] { return cached }
     if let url = Bundle.main.url(forResource: name, withExtension: ext),
        let data = try? Data(contentsOf: url),
        let img = UIImage(data: data) {
+        bundleImageCache[key] = img
         return img
     }
-    return UIImage(named: name + "." + ext)
+    if let img = UIImage(named: key) {
+        bundleImageCache[key] = img
+        return img
+    }
+    return nil
 }
 
 func paletteColors(_ title: String) -> [Color] {

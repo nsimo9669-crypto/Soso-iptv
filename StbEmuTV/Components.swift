@@ -155,6 +155,38 @@ struct ToolButton: View {
     }
 }
 
+/// Icône de barre d'outils non focusable : la navigation se fait au niveau
+/// de l'écran (un seul bouton racine reçoit toutes les flèches).
+struct ToolTile: View {
+    let symbol: String
+    let label: String
+    let focused: Bool
+
+    var body: some View {
+        VStack(spacing: 5) {
+            Image(systemName: symbol)
+                .font(.system(size: 22, weight: .semibold))
+            Text(label)
+                .font(.system(size: 11, weight: .semibold))
+                .lineLimit(1)
+        }
+        .frame(width: 76, height: 76)
+        .foregroundColor(focused ? Theme.selText : .white)
+        .background(
+            Group {
+                if focused {
+                    RoundedRectangle(cornerRadius: 7).fill(Color.white)
+                } else {
+                    RoundedRectangle(cornerRadius: 7).fill(
+                        LinearGradient(colors: [Color(hex: 0x1A54D6, alpha: 0.78), Color(hex: 0x0D2F8C, alpha: 0.78)],
+                                       startPoint: .top, endPoint: .bottom))
+                }
+            }
+        )
+        .overlay(RoundedRectangle(cornerRadius: 7).stroke(Color(hex: 0x78AAFF, alpha: 0.25), lineWidth: 1))
+    }
+}
+
 // MARK: - Affiche (poster) avec visuel généré de secours
 
 struct PosterView: View {

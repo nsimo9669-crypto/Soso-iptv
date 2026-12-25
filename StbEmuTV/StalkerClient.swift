@@ -1,4 +1,5 @@
 import Foundation
+import CryptoKit
 
 enum StalkerError: Error, LocalizedError {
     case badURL
@@ -15,56 +16,117 @@ enum StalkerError: Error, LocalizedError {
 }
 
 final class StalkerClient {
+
     let base: String
-    let endpoint: String
     let mac: String
     let serial: String
     let deviceId: String
     private(set) var token: String = ""
-    private var channelsCache: [TVChannel]?
+    private(set) var endpoint: String = ""
+    private let endpoints: [String]
 
-    init(profile: Profile) {
-        var raw = profile.portalUrl.trimmingCharacters(in: .whitespacesAndNewlines)
+    init(source: Source) {
+        var raw = source.url.trimmingCharacters(in: .whitespacesAndNewlines)
         while raw.hasSuffix("/") { raw.removeLast() }
-        let lower = raw.lowercased()
-        if lower.hasSuffix("portal.php") || lower.contains("load.php") {
-            endpoint = raw
-            base = raw
+        if !raw.lowercased().hasPrefix("http") { raw = "http://" + raw }
+
+        mac = source.mac.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? "00:1A:79:00:00:00"
+            : source.mac.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        let hex = mac.replacingOccurrences(of: ":", with: "").uppercased()
+        serial = hex.isEmpty ? "0123456789ABCDEF0A1B2C3D" : hex + "0A1B2C3D"
+        deviceId = serial
+
+        if let comps = URLComponents(string: raw), let scheme = comps.scheme, let host = comps.host {
+            var root = scheme + "://" + host
+            if let port = comps.port { root += ":\(port)" }
+            base = root
         } else {
             base = raw
-            endpoint = raw + "/portal.php"
         }
-        mac = profile.mac.isEmpty ? "00:1A:79:00:00:00" : profile.mac.uppercased()
-        serial = profile.serial
-        deviceId = profile.deviceId
+
+        let lower = raw.lowercased()
+        var list: [String] = []
+        if lower.hasSuffix("portal.php") || lower.contains("load.php") {
+            list.append(raw)
+        }
+        for path in ["/portal.php", "/c/portal.php", "/stalker_portal/server/load.php", "/server/load.php", "/magaccess/portal.php"] {
+            let e = base + path
+            if !list.contains(e) { list.append(e) }
+        }
+        endpoints = list
+        endpoint = list.first ?? (base + "/portal.php")
     }
 
-    // MARK: - Requête brute
+    // MARK: - Requêtes
 
-    private func call(_ params: [String: String]) async throws -> Any {
-        guard var comps = URLComponents(string: endpoint) else { throw StalkerError.badURL }
-        var items = comps.queryItems ?? []
-        for (k, v) in params { items.append(URLQueryItem(name: k, value: v)) }
-        items.append(URLQueryItem(name: "JsHttpRequest", value: "1-xml"))
-        comps.queryItems = items
-        guard let url = comps.url else { throw StalkerError.badURL }
+    private var cookieBase: String {
+        let encoded = mac.replacingOccurrences(of: ":", with: "%3A")
+        return "mac=\(encoded); stb_lang=fr; timezone=Europe/Paris; adid=328121453f12d30681f6beb6692575d5"
+    }
+
+    private var baseHeaders: [String: String] {
+        [
+            "User-Agent": "Mozilla/5.0 (QtEmbedded; U; Linux; C) AppleWebKit/533.3 (KHTML, like Gecko) MAG200 stbapp ver: 2 rev: 250 Safari/533.3",
+            "X-User-Agent": "Model: MAG270; Link: WiFi",
+            "Referer": base + "/c/",
+            "Accept": "*/*",
+            "Cookie": cookieBase,
+            "Cache-Control": "no-cache, no-store, max-age=0",
+            "Pragma": "no-cache"
+        ]
+    }
+
+    private var authHeaders: [String: String] {
+        var h = baseHeaders
+        if !token.isEmpty {
+            h["Authorization"] = "Bearer \(token)"
+            h["Cookie"] = cookieBase + "; token=\(token)"
+        }
+        return h
+    }
+
+    private var signature: String {
+        let seed = serial + mac
+        guard let data = seed.data(using: .utf8) else { return "" }
+        return Insecure.SHA1.hash(data: data).map { String(format: "%02X", $0) }.joined()
+    }
+
+    private func call(_ params: [String: String], token tk: String? = nil, timeout: TimeInterval = 20) async -> Any? {
+        guard var comps = URLComponents(string: endpoint) else { return nil }
+        var query = params
+        query["JsHttpRequest"] = "1-xml"
+        let useToken = tk ?? token
+        if !useToken.isEmpty { query["token"] = useToken }
+        query["_"] = "\(Int(Date().timeIntervalSince1970 * 1000))"
+        comps.queryItems = query.map { URLQueryItem(name: $0.key, value: $0.value) }
+        guard let url = comps.url else { return nil }
         var req = URLRequest(url: url)
-        req.timeoutInterval = 20
-        req.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
-        req.setValue("mac=" + mac + "; stb_lang=fr; timezone=Europe/Paris", forHTTPHeaderField: "Cookie")
-        req.setValue("Mozilla/5.0 (QtEmbedded; U; Linux; C) AppleWebKit/533.3 (KHTML, like Gecko) MAG200 stbapp ver: 2 rev: 250 Safari/533.3", forHTTPHeaderField: "User-Agent")
-        let (data, _) = try await URLSession.shared.data(for: req)
-        let obj = try JSONSerialization.jsonObject(with: data, options: [])
-        if let dict = obj as? [String: Any], let js = dict["js"] { return js }
-        return obj
+        req.timeoutInterval = timeout
+        req.cachePolicy = .reloadIgnoringLocalCacheData
+        for (k, v) in authHeaders { req.setValue(v, forHTTPHeaderField: k) }
+        do {
+            let (data, resp) = try await URLSession.shared.data(for: req)
+            guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else { return nil }
+            var text = String(data: data, encoding: .utf8) ?? ""
+            text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            if text.hasPrefix("(") { text.removeFirst() }
+            if text.hasSuffix(")") { text.removeLast() }
+            guard !text.isEmpty, let d = text.data(using: .utf8) else { return nil }
+            let obj = try JSONSerialization.jsonObject(with: d, options: [.fragmentsAllowed])
+            if let dict = obj as? [String: Any], let js = dict["js"] { return js }
+            return obj
+        } catch {
+            return nil
+        }
     }
 
     private func dict(_ a: Any?) -> [String: Any] { (a as? [String: Any]) ?? [:] }
 
-    private func str(_ a: Any?) -> String? {
+    private func str(_ a: Any?) -> String {
         if let s = a as? String { return s }
         if let n = a as? NSNumber { return n.stringValue }
-        return nil
+        return ""
     }
 
     private func num(_ a: Any?) -> Double {
@@ -73,11 +135,13 @@ final class StalkerClient {
         return 0
     }
 
-    private func listOfDicts(_ a: Any?) -> [[String: Any]] {
+    private func rowsFrom(_ a: Any?) -> [[String: Any]] {
         if let l = a as? [[String: Any]] { return l }
         if let d = a as? [String: Any] {
             if let l = d["data"] as? [[String: Any]] { return l }
+            if let l = d["js"] as? [[String: Any]] { return l }
             if let dd = d["data"] as? [String: Any] {
+                if let l = dd["data"] as? [[String: Any]] { return l }
                 return dd.values.compactMap { $0 as? [String: Any] }
             }
         }
@@ -93,67 +157,217 @@ final class StalkerClient {
         return EPGProgram(start: start, stop: stop, title: title, desc: (p["descr"] as? String) ?? "")
     }
 
-    // MARK: - API
+    // MARK: - Connexion
 
     func connect() async throws -> String {
-        let hs = try await call(["type": "stb", "action": "handshake", "token": "", "prehash": "0"])
-        guard let t = str(dict(hs)["token"]), !t.isEmpty else { throw StalkerError.handshake }
-        token = t
-        let stamp = String(Int(Date().timeIntervalSince1970))
-        let prof = try await call([
-            "type": "stb", "action": "get_profile", "hd": "1", "sn": serial,
-            "stb_type": "MAG250", "client_type": "STB", "ver": "ImageDescription: 0",
-            "image_version": "218", "video_out": "hdmi", "device_id": deviceId,
-            "device_id2": deviceId, "signature": "", "timestamp": stamp,
-            "hw_version": "1.7-BD-00", "hw_version_2": "1.7-BD-00", "metrics": "{}",
-        ])
-        let p = dict(prof)
-        return (p["name"] as? String) ?? (p["fname"] as? String) ?? mac
+        guard mac.count >= 5 else { throw StalkerError.message("Adresse MAC requise") }
+        for ep in endpoints {
+            endpoint = ep
+            token = ""
+            for suffix in ["0", ""] {
+                var params: [String: String] = ["type": "stb", "action": "handshake"]
+                if !suffix.isEmpty { params["prehash"] = suffix }
+                guard let js = await call(params) else { continue }
+                let objDict = (js as? [String: Any]) ?? [:]
+                var t = str(objDict["token"])
+                if t.isEmpty { t = str(dict(js)["token"]) }
+                if !t.isEmpty {
+                    token = t
+                    let name = await activateProfile()
+                    return name
+                }
+            }
+        }
+        throw StalkerError.handshake
     }
 
-    func genres(_ section: String) async throws -> [Genre] {
-        let type = section == "tv" ? "itv" : section
-        let action = section == "tv" ? "get_genres" : "get_categories"
-        let js = try await call(["type": type, "action": action])
-        return listOfDicts(js).compactMap { g in
-            guard let id = str(g["id"]), id != "0" else { return nil }
-            let title = (g["title"] as? String) ?? (g["name"] as? String) ?? ""
+    private func activateProfile() async -> String {
+        let stamp = "\(Int(Date().timeIntervalSince1970))"
+        let metrics = "{\"mac\":\"\(mac)\",\"sn\":\"\(serial)\",\"model\":\"MAG270\",\"type\":\"STB\",\"uid\":\"\",\"random\":\"\"}"
+        let params: [String: String] = [
+            "type": "stb", "action": "get_profile", "hd": "1",
+            "ver": "ImageDescription: 0.2.18-r23-250", "num_banks": "2",
+            "sn": serial, "stb_type": "MAG270", "client_type": "STB",
+            "image_version": "218", "video_out": "hdmi",
+            "device_id": deviceId, "device_id2": deviceId, "signature": signature,
+            "auth_second_step": "1", "hw_version": "1.7-BD-00", "hw_version_2": "1.7-BD-00",
+            "api_signature": "262", "timestamp": stamp,
+            "not_valid_before": "2014-11-11 00:00:00", "not_valid_after": "2029-12-31 00:00:00",
+            "metrics": metrics, "prehash": "0"
+        ]
+        guard let js = await call(params) else { return mac }
+        let p = dict(js)
+        let name = str(p["name"])
+        if !name.isEmpty { return name }
+        let fn = str(p["fname"])
+        return fn.isEmpty ? mac : fn
+    }
+
+    private func ensureSession() async {
+        if token.isEmpty { _ = try? await connect() }
+    }
+
+    // MARK: - Genres
+
+    func genres(_ section: String) async -> [Genre] {
+        await ensureSession()
+        let type = section == "tv" || section == "live" ? "itv" : section
+        let action = (section == "tv" || section == "live") ? "get_genres" : "get_categories"
+        guard let js = await call(["type": type, "action": action]) else { return [] }
+        let rows = rowsFrom(js)
+        return rows.compactMap { g in
+            let id = str(g["id"])
+            guard !id.isEmpty, id != "0" else { return nil }
+            let title = str(g["title"]).isEmpty ? str(g["name"]) : str(g["title"])
             if title.isEmpty { return nil }
             return Genre(id: id, title: title)
         }
     }
 
-    func channels() async throws -> [TVChannel] {
-        if let c = channelsCache { return c }
-        let js = try await call(["type": "itv", "action": "get_all_channels"])
+    // MARK: - Chaînes LIVE
+
+    private struct PageResult {
+        var page = 0
+        var rows: [[String: Any]] = []
+        var total = 0
+        var perPage = 0
+    }
+
+    private func orderedPage(type: String, page: Int, genre: String?, category: String?) async -> PageResult {
+        var params: [String: String] = ["type": type, "action": "get_ordered_list", "p": "\(page)"]
+        if let g = genre, !g.isEmpty { params["genre"] = g }
+        if let c = category, !c.isEmpty { params["category"] = c }
+        var res = PageResult()
+        res.page = page
+        guard let js = await call(params) else { return res }
+        res.rows = rowsFrom(js)
+        let d = dict(js)
+        res.total = Int(num(d["total_items"]))
+        res.perPage = Int(num(d["max_page_items"]))
+        return res
+    }
+
+    private func pagedRows(type: String, genre: String?, category: String?) async -> (rows: [[String: Any]], announced: Int) {
+        let first = await orderedPage(type: type, page: 1, genre: genre, category: category)
+        guard !first.rows.isEmpty else { return ([], first.total) }
+        var rows = first.rows
+        var seen = Set<String>()
+        for e in first.rows { let k = str(e["id"]); if !k.isEmpty { seen.insert(k) } }
+        let announced = first.total
+        var pageCount = 400
+        if first.total > 0 {
+            let per = first.perPage > 0 ? first.perPage : max(1, first.rows.count)
+            pageCount = min(max(1, Int(ceil(Double(first.total) / Double(per)))), 5000)
+        }
+        var window = 8
+        var page = 2
+        while page <= pageCount {
+            if Task.isCancelled { break }
+            let last = min(page + window - 1, pageCount)
+            let start = Date()
+            let results: [PageResult] = await withTaskGroup(of: PageResult.self) { group in
+                for p in page...last {
+                    group.addTask { await self.orderedPage(type: type, page: p, genre: genre, category: category) }
+                }
+                var out: [PageResult] = []
+                for await r in group { out.append(r) }
+                return out
+            }
+            let elapsed = Date().timeIntervalSince(start)
+            if elapsed > 8 { window = max(1, window / 4) }
+            else if elapsed > 5 && window > 2 { window = max(2, window / 2) }
+            else if elapsed < 1.5 && window < 8 { window += 1 }
+
+            if results.allSatisfy({ $0.rows.isEmpty }) { break }
+            var added = 0
+            for r in results.sorted(by: { $0.page < $1.page }) {
+                for e in r.rows {
+                    let k = str(e["id"])
+                    let key = k.isEmpty ? str(e["cmd"]) : k
+                    if key.isEmpty || seen.contains(key) { continue }
+                    seen.insert(key)
+                    rows.append(e)
+                    added += 1
+                }
+            }
+            if let ann = results.first(where: { $0.total > 0 && $0.perPage > 0 }) {
+                let needed = Int(ceil(Double(ann.total) / Double(max(1, ann.perPage))))
+                pageCount = min(max(needed, 1), 5000)
+            }
+            if added == 0 { break }
+            page = last + 1
+        }
+        return (rows, announced)
+    }
+
+    func loadChannels(tvGenres: [Genre]) async -> [TVChannel] {
+        await ensureSession()
+        var rows: [[String: Any]] = []
+        if let js = await call(["type": "itv", "action": "get_all_channels"]) {
+            rows = rowsFrom(js)
+        }
+        if rows.isEmpty {
+            rows = (await pagedRows(type: "itv", genre: "*", category: nil)).rows
+        }
+        if rows.isEmpty, !tvGenres.isEmpty {
+            var merged: [[String: Any]] = []
+            var seen = Set<String>()
+            var idx = 0
+            let list = tvGenres.map { $0.id }
+            while idx < min(list.count, 80) && merged.count < 5000 {
+                let slice = Array(list[idx..<min(idx + 6, min(list.count, 80))])
+                let packs: [[[String: Any]]] = await withTaskGroup(of: [[String: Any]].self) { group in
+                    for gid in slice {
+                        group.addTask { await self.pagedRows(type: "itv", genre: gid, category: nil).rows }
+                    }
+                    var out: [[[String: Any]]] = []
+                    for await p in group { out.append(p) }
+                    return out
+                }
+                for p in packs {
+                    for e in p {
+                        let k = str(e["id"]).isEmpty ? str(e["cmd"]) : str(e["id"])
+                        if k.isEmpty || seen.contains(k) { continue }
+                        seen.insert(k)
+                        merged.append(e)
+                    }
+                }
+                idx += slice.count
+            }
+            rows = merged
+        }
+
         var nowMap: [String: EPGProgram] = [:]
-        if let epgJs = try? await call(["type": "itv", "action": "get_epg_info", "period": "3"]) {
+        if let epgJs = await call(["type": "itv", "action": "get_epg_info", "period": "3"]) {
             let d = dict(dict(epgJs)["data"])
             for (k, v) in d {
                 if let p = v as? [String: Any], let pr = program(p) { nowMap[k] = pr }
             }
         }
-        let list = listOfDicts(js).enumerated().map { (i, c) -> TVChannel in
-            let id = str(c["id"]) ?? "\(i)"
-            let genre = str(c["genre_id"]) ?? str(c["tv_genre_id"]) ?? ""
+
+        return rows.enumerated().map { (i, c) -> TVChannel in
+            let id = str(c["id"]).isEmpty ? "\(i)" : str(c["id"])
+            let genre = str(c["genre_id"]).isEmpty ? str(c["tv_genre_id"]) : str(c["genre_id"])
             let archive = str(c["archive"]) == "1" || num(c["tv_archive_duration"]) > 0
-            return TVChannel(id: id, name: (c["name"] as? String) ?? "", logoText: "",
-                             logo: c["logo"] as? String, genreId: genre, archive: archive,
-                             cmd: (c["cmd"] as? String) ?? "", epgNow: nowMap[id])
+            var logo = str(c["logo"]).isEmpty ? str(c["tv_genre_id"]) : str(c["logo"])
+            if logo.isEmpty { logo = str(c["logo_big"]) }
+            return TVChannel(id: id, name: str(c["name"]), logoText: "",
+                             logo: absoluteImage(logo), genreId: genre, archive: archive,
+                             cmd: str(c["cmd"]), epgNow: nowMap[id])
         }
-        channelsCache = list
-        return list
     }
 
     func tvEpg(_ channelId: String) async -> [EPGProgram] {
-        guard let js = try? await call(["type": "itv", "action": "get_short_epg", "ch_id": channelId, "size": "10"]) else { return [] }
+        await ensureSession()
+        guard let js = await call(["type": "itv", "action": "get_short_epg", "ch_id": channelId, "size": "10"]) else { return [] }
         var out: [EPGProgram] = []
         if let l = js as? [[String: Any]] {
             out = l.compactMap(program)
         } else {
             let d = dict(js)
-            if let l = d["data"] as? [[String: Any]] { out = l.compactMap(program) }
-            else if let dd = d["data"] as? [String: Any] {
+            if let l = d["data"] as? [[String: Any]] {
+                out = l.compactMap(program)
+            } else if let dd = d["data"] as? [String: Any] {
                 for (_, v) in dd {
                     if let p = v as? [String: Any], let pr = program(p) { out.append(pr) }
                 }
@@ -162,111 +376,327 @@ final class StalkerClient {
         return out.sorted { $0.start < $1.start }
     }
 
-    private func normalize(_ p: [String: Any]) -> CatalogItem {
-        let id = str(p["id"]) ?? ""
-        let name = (p["name"] as? String) ?? (p["o_name"] as? String) ?? ""
+    // MARK: - VOD / Séries
+
+    private func absoluteImage(_ raw: String) -> String? {
+        var value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if value.isEmpty { return nil }
+        value = value.replacingOccurrences(of: "\\/", with: "/")
+        if value.lowercased().hasPrefix("http") { return value }
+        if value.hasPrefix("//") { return "http:" + value }
+        if value.hasPrefix("/") { return base + value }
+        return base + "/" + value
+    }
+
+    private func artwork(_ e: [String: Any]) -> String? {
+        let keys = ["poster", "poster_path", "cover_big", "cover_big_uri", "cover", "movie_image", "pic", "screenshot_uri", "screenshot_big", "screenshot", "logo", "icon", "image"]
+        for k in keys {
+            if let v = absoluteImage(str(e[k])) { return v }
+        }
+        if let seasons = e["seasons"] as? [[String: Any]] {
+            for s in seasons {
+                for k in keys {
+                    if let v = absoluteImage(str(s[k])) { return v }
+                }
+            }
+        }
+        return nil
+    }
+
+    private func catalogItem(_ e: [String: Any], section: String) -> CatalogItem? {
+        let id = str(e["id"])
+        var name = str(e["name"])
+        if name.isEmpty { name = str(e["o_name"]) }
+        guard !id.isEmpty || !name.isEmpty else { return nil }
+        if name.isEmpty { name = "Sans titre" }
         var year: Int? = nil
-        if let y = Int(num(p["year"])) as Int? { if y > 1900 { year = y } }
-        let genresStr = (p["genres_str"] as? String) ?? ""
+        let y = Int(num(e["year"]))
+        if y > 1900 { year = y }
+        let genresStr = str(e["genres_str"])
         let genres = genresStr.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
         var badges: [String] = []
-        if str(p["censored"]) == "1" { badges.append("ADULT") }
-        if let r = p["rating_imdb"] as? String, !r.isEmpty { badges.append("★ " + r) }
-        let cmdField: String
-        if let c = p["cmd"] as? String { cmdField = c }
-        else if let cmds = p["cmds"] as? [[String: Any]], let first = cmds.first {
-            cmdField = (first["url"] as? String) ?? ""
-        } else { cmdField = "" }
-        return CatalogItem(id: id, name: name, year: year,
-                           age: (p["age"] as? String) ?? (p["rating_mpaa"] as? String) ?? "",
+        if str(e["censored"]) == "1" { badges.append("ADULT") }
+        let r = str(e["rating_imdb"])
+        if !r.isEmpty { badges.append("★ " + r) }
+        var cmd = str(e["cmd"])
+        if cmd.isEmpty, let cmds = e["cmds"] as? [[String: Any]], let first = cmds.first {
+            cmd = str(first["url"])
+        }
+        if cmd.isEmpty, section == "vod", !id.isEmpty {
+            cmd = "/media/\(id).mpg"
+        }
+        let poster = artwork(e)
+        let provider = str(e["category_id"]).isEmpty ? str(e["category"]) : str(e["category_id"])
+        return CatalogItem(id: id.isEmpty ? name : id, name: name, year: year,
+                           age: str(e["age"]).isEmpty ? str(e["rating_mpaa"]) : str(e["age"]),
                            genres: genres, badges: badges,
-                           rating: p["rating_imdb"] as? String,
-                           duration: Int(num(p["time"])) > 0 ? Int(num(p["time"])) : nil,
-                           poster: (p["screenshot_uri"] as? String) ?? (p["cover"] as? String),
-                           fanart: (p["screenshot_uri"] as? String) ?? (p["cover"] as? String),
-                           director: (p["director"] as? String) ?? "",
-                           cast: (p["actors"] as? String) ?? "",
-                           desc: (p["description"] as? String) ?? "",
-                           cmd: cmdField, seasons: [], provider: "")
+                           rating: r.isEmpty ? nil : r,
+                           duration: Int(num(e["time"])) > 0 ? Int(num(e["time"])) : nil,
+                           poster: poster, fanart: poster,
+                           director: str(e["director"]), cast: str(e["actors"]),
+                           desc: str(e["description"]), cmd: cmd, seasons: [], provider: provider)
     }
 
-    func list(section: String, catId: String, page: Int) async throws -> (items: [CatalogItem], total: Int) {
-        let params: [String: String] = [
-            "type": section, "action": "get_ordered_list",
-            "category": catId == "fav" ? "*" : catId,
-            "genre": "", "year": "", "search": "",
-            "sortby": "added", "fav": catId == "fav" ? "1" : "0",
-            "hd": "0", "not_ended": "0", "p": "\(page + 1)",
-        ]
-        let js = try await call(params)
-        let d = dict(dict(js)["data"])
-        let items = d["data"] as? [[String: Any]] ?? []
-        let total = Int(num(d["total_items"]))
-        return (items.map { normalize($0) }, total > 0 ? total : items.count)
-    }
+    private func rowsAllGenres(type: String, genres: [Genre]) async -> [[String: Any]] {
+        var rows: [[String: Any]] = []
+        var seen = Set<String>()
 
-    func info(section: String, item: CatalogItem) async -> CatalogItem {
-        do {
-            if section == "vod" {
-                let js = try await call(["type": "vod", "action": "get_vod_info", "vod_id": item.id])
-                let d = dict(dict(js)["data"])
-                var out = item
-                let n = normalize(d)
-                out.director = n.director.isEmpty ? out.director : n.director
-                out.cast = n.cast.isEmpty ? out.cast : n.cast
-                out.desc = n.desc.isEmpty ? out.desc : n.desc
-                out.rating = n.rating ?? out.rating
-                if let screens = d["screenshots"] as? [String], let first = screens.first {
-                    out.fanart = first
-                    if out.poster == nil { out.poster = first }
-                }
-                return out
+        func merge(_ list: [[String: Any]]) {
+            for e in list {
+                let k = str(e["id"]).isEmpty ? str(e["name"]) : str(e["id"])
+                if k.isEmpty || seen.contains(k) { continue }
+                seen.insert(k)
+                rows.append(e)
             }
-            if section == "series" {
-                let js = try await call(["type": "series", "action": "get_series_info", "series_id": item.id])
-                let root = dict(js)
-                var out = item
-                let d = dict(root["data"])
-                let n = normalize(d)
-                out.desc = n.desc.isEmpty ? out.desc : n.desc
-                var seasons: [Season] = []
-                if let rawSeasons = root["seasons"] as? [[String: Any]] {
-                    for (i, s) in rawSeasons.enumerated() {
-                        let number = Int(num(s["season_number"])) > 0 ? Int(num(s["season_number"])) : i + 1
-                        let rawEps = (s["episodes"] as? [[String: Any]]) ?? (s["series"] as? [[String: Any]]) ?? []
-                        let eps: [Episode] = rawEps.map { e in
-                            let eid = str(e["id"]) ?? ""
-                            let nm = (e["name"] as? String) ?? ""
-                            let cmd = (e["cmd"] as? String) ?? ""
-                            return Episode(id: eid, title: "\(item.name) — S\(number) \(nm)",
-                                           duration: Int(num(e["time"])) > 0 ? Int(num(e["time"])) : nil,
-                                           cmd: cmd)
+        }
+
+        let main = await pagedRows(type: type, genre: "*", category: nil)
+        merge(main.rows)
+        let announced = main.announced
+        if main.rows.isEmpty {
+            merge((await pagedRows(type: type, genre: nil, category: "*")).rows)
+        }
+        if rows.isEmpty || (announced > 0 && rows.count < announced) {
+            let ids = genres.map { $0.id }
+            let list = ids.isEmpty ? (1...30).map { "\($0)" } : ids
+            var index = 0
+            let limit = min(list.count, 60)
+            while index < limit {
+                if Task.isCancelled { break }
+                if announced > 0, rows.count >= announced { break }
+                let slice = Array(list[index..<min(index + 6, limit)])
+                let packs: [[[String: Any]]] = await withTaskGroup(of: [[String: Any]].self) { group in
+                    for cid in slice {
+                        group.addTask {
+                            var r = await self.pagedRows(type: type, genre: nil, category: cid).rows
+                            if r.isEmpty {
+                                r = await self.pagedRows(type: type, genre: cid, category: nil).rows
+                            }
+                            return r
                         }
-                        seasons.append(Season(number: number, episodes: eps))
+                    }
+                    var out: [[[String: Any]]] = []
+                    for await p in group { out.append(p) }
+                    return out
+                }
+                for p in packs { merge(p) }
+                index += slice.count
+            }
+        }
+        return rows
+    }
+
+    func loadCatalog(section: String, genres: [Genre]) async -> [CatalogItem] {
+        await ensureSession()
+        var rows = await rowsAllGenres(type: section, genres: genres)
+        if section == "vod" {
+            let filtered = rows.filter { Int(num($0["is_series"])) != 1 }
+            return filtered.compactMap { catalogItem($0, section: section) }
+        }
+        if section == "series" && rows.isEmpty {
+            let vodRows = await rowsAllGenres(type: "vod", genres: [])
+            rows = vodRows.filter { Int(num($0["is_series"])) == 1 }
+        }
+        return rows.compactMap { catalogItem($0, section: section) }
+    }
+
+    // MARK: - Séries : saisons et épisodes
+
+    func seriesInfo(_ item: CatalogItem) async -> CatalogItem {
+        await ensureSession()
+        var out = item
+        var seasons: [Season] = []
+
+        // 1) Méthode Ministra classique : get_series_info
+        if let js = await call(["type": "series", "action": "get_series_info", "series_id": item.id]) {
+            let root = dict(js)
+            let d = dict(root["data"])
+            if !d.isEmpty {
+                if let n = catalogItem(d, section: "series") {
+                    if out.desc.isEmpty { out.desc = n.desc }
+                    if out.poster == nil { out.poster = n.poster }
+                    if out.year == nil { out.year = n.year }
+                    if out.cast.isEmpty { out.cast = n.cast }
+                    if out.director.isEmpty { out.director = n.director }
+                }
+            }
+            let rawSeasons = (root["seasons"] as? [[String: Any]]) ?? (d["seasons"] as? [[String: Any]]) ?? []
+            for (i, s) in rawSeasons.enumerated() {
+                let number = Int(num(s["season_number"])) > 0 ? Int(num(s["season_number"])) : i + 1
+                let rawEps = (s["episodes"] as? [[String: Any]]) ?? (s["series"] as? [[String: Any]]) ?? []
+                let eps: [Episode] = rawEps.enumerated().map { idx, e in
+                    let eid = str(e["id"])
+                    let nm = str(e["name"])
+                    let cmd = str(e["cmd"])
+                    let title = nm.isEmpty ? "Épisode \(idx + 1)" : "\(item.name) — S\(number) \(nm)"
+                    return Episode(id: eid.isEmpty ? "\(number)-\(idx)" : eid, title: title,
+                                   duration: Int(num(e["time"])) > 0 ? Int(num(e["time"])) : nil,
+                                   cmd: cmd)
+                }
+                if !eps.isEmpty { seasons.append(Season(number: number, episodes: eps)) }
+            }
+        }
+
+        // 2) Portails qui servent les saisons comme une liste ordonnée
+        if seasons.isEmpty {
+            let saisonsRows = await orderedListRows(type: "series", extra: ["movie_id": item.id, "season_id": "0", "episode_id": "0"])
+            if saisonsRows.count > 60 {
+                // Liste plate : la réponse contient déjà les épisodes
+                let eps = episodesFrom(saisonsRows, seriesName: item.name, season: 1)
+                if !eps.isEmpty { seasons = [Season(number: 1, episodes: eps)] }
+            } else if !saisonsRows.isEmpty {
+                for (i, s) in saisonsRows.enumerated() {
+                    let sid = str(s["id"])
+                    let number = Int(num(s["season_number"])) > 0 ? Int(num(s["season_number"])) : i + 1
+                    var rawEps: [[String: Any]] = []
+                    if !sid.isEmpty {
+                        rawEps = await orderedListRows(type: "series", extra: ["movie_id": item.id, "season_id": sid, "episode_id": "0"])
+                    }
+                    let eps = episodesFrom(rawEps, seriesName: item.name, season: number)
+                    if !eps.isEmpty { seasons.append(Season(number: number, episodes: eps)) }
+                }
+            }
+        }
+
+        out.seasons = seasons.sorted { $0.number < $1.number }
+        return out
+    }
+
+    private func orderedListRows(type: String, extra: [String: String]) async -> [[String: Any]] {
+        var all: [[String: Any]] = []
+        var seen = Set<String>()
+        var page = 1
+        while page <= 30 {
+            var params: [String: String] = ["type": type, "action": "get_ordered_list", "p": "\(page)"]
+            for (k, v) in extra { params[k] = v }
+            guard let js = await call(params) else { break }
+            let rows = rowsFrom(js)
+            if rows.isEmpty { break }
+            var added = 0
+            for e in rows {
+                let k = str(e["id"]).isEmpty ? str(e["cmd"]) : str(e["id"])
+                if k.isEmpty || seen.contains(k) { continue }
+                seen.insert(k)
+                all.append(e)
+                added += 1
+            }
+            if added == 0 { break }
+            page += 1
+        }
+        return all
+    }
+
+    private func episodesFrom(_ rows: [[String: Any]], seriesName: String, season: Int) -> [Episode] {
+        return rows.enumerated().compactMap { idx, e in
+            let nm = str(e["name"])
+            let cmd = str(e["cmd"])
+            let eid = str(e["id"])
+            if nm.isEmpty && cmd.isEmpty { return nil }
+            let num = Int(num(e["series_number"])) > 0 ? Int(num(e["series_number"])) : idx + 1
+            let title = nm.isEmpty ? "\(seriesName) — S\(season) Épisode \(num)" : "\(seriesName) — S\(season) \(nm)"
+            let duration = Int(num(e["time"])) > 0 ? Int(num(e["time"])) : nil
+            return Episode(id: eid.isEmpty ? "\(season)-\(idx)" : eid, title: title, duration: duration, cmd: cmd)
+        }
+    }
+
+    // MARK: - Résolution du lien de lecture
+
+    private struct LinkReply {
+        var url = ""
+        var id = ""
+    }
+
+    private func askLink(action: String, cmd: String, id: String, type: String) async -> LinkReply {
+        var params: [String: String] = ["type": type, "action": action]
+        if id.isEmpty {
+            params["cmd"] = cmd
+            params["series"] = "0"
+            params["cat_id"] = ""
+        } else {
+            params["id"] = id
+            params["cmd"] = ""
+            params["series"] = ""
+            params["cat_id"] = ""
+        }
+        params["forced_storage"] = ""
+        params["disable_ad"] = "0"
+        params["download"] = "0"
+        params["force_ch_link_check"] = ""
+        var reply = LinkReply()
+        guard let js = await call(params) else { return reply }
+        let d = dict(js)
+        for key in ["cmd", "link", "url"] {
+            let raw = str(d[key])
+            if let clean = StreamAddress.normalize(raw) {
+                reply.url = clean
+                return reply
+            }
+            let value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            if value.hasPrefix("/") && value.count > 1 {
+                reply.url = base + value
+                return reply
+            }
+            let lower = value.lowercased()
+            if lower.hasPrefix("media/") || lower.hasPrefix("vod/") || lower.hasPrefix("series/") {
+                reply.url = base + "/" + value
+                return reply
+            }
+        }
+        let rid = str(d["id"])
+        if !rid.isEmpty { reply.id = rid }
+        if reply.url.isEmpty, reply.id.isEmpty {
+            if let root = StreamAddress.normalize(d["cmd"] as? String ?? "") {
+                reply.url = root
+            }
+        }
+        return reply
+    }
+
+    func link(section: String, item: CatalogItem) async -> ResolvedStream? {
+        await ensureSession()
+        let type: String
+        switch section {
+        case "tv", "live": type = "itv"
+        case "series": type = "series"
+        default: type = "vod"
+        }
+        let cmd = item.cmd.trimmingCharacters(in: .whitespacesAndNewlines)
+        let clean = StreamAddress.normalize(cmd) ?? cmd.replacingOccurrences(of: "ffmpeg", with: "").trimmingCharacters(in: .whitespaces)
+        var headers = PlaybackIdentity(mac: mac, token: token, base: base).headers
+
+        if type == "itv", let direct = StreamAddress.normalize(clean), !clean.contains("localhost/ch/") {
+            return ResolvedStream(url: direct, headers: headers)
+        }
+
+        var forms: [String] = []
+        if !cmd.isEmpty { forms.append(cmd) }
+        if !clean.isEmpty, clean != cmd { forms.append(clean) }
+        if type != "itv", !item.id.isEmpty { forms.append("/media/\(item.id).mpg") }
+
+        for pass in 0..<2 {
+            if pass == 1 || token.isEmpty {
+                token = ""
+                _ = try? await connect()
+                headers = PlaybackIdentity(mac: mac, token: token, base: base).headers
+            }
+            for form in forms {
+                for action in ["create_link", "get_link"] {
+                    let reply = await askLink(action: action, cmd: form, id: "", type: type)
+                    if !reply.url.isEmpty { return ResolvedStream(url: reply.url, headers: headers) }
+                    if !reply.id.isEmpty {
+                        let second = await askLink(action: "get_link", cmd: "", id: reply.id, type: type)
+                        if !second.url.isEmpty { return ResolvedStream(url: second.url, headers: headers) }
                     }
                 }
-                out.seasons = seasons
-                return out
             }
-        } catch {
-            return item
         }
-        return item
-    }
 
-    func link(section: String, item: CatalogItem) async throws -> URL? {
-        let cmd = item.cmd
-        if cmd.isEmpty { return nil }
-        var params: [String: String]
-        if section == "tv" {
-            params = ["type": "itv", "action": "create_link", "cmd": cmd, "forced_storage": "undefined", "disable_ad": "0", "download": "0"]
-        } else {
-            params = ["type": "vod", "action": "create_link", "cmd": cmd, "series": "0", "forced_storage": "0", "disable_ad": "0", "download": "0"]
+        if type == "itv", let direct = StreamAddress.normalize(clean) {
+            return ResolvedStream(url: direct, headers: headers)
         }
-        let js = try await call(params)
-        var raw = (dict(js)["cmd"] as? String) ?? ""
-        if let r = raw.range(of: " ") { raw = String(raw[r.upperBound...]) }
-        raw = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        return URL(string: raw)
+        if let direct = StreamAddress.normalize(cmd) {
+            return ResolvedStream(url: direct, headers: headers)
+        }
+        return nil
     }
 }

@@ -1,69 +1,48 @@
 import SwiftUI
-import AVKit
-import AVFoundation
-
-final class PlayerContainerView: UIView {
-    override class var layerClass: AnyClass { AVPlayerLayer.self }
-    var playerLayer: AVPlayerLayer { layer as! AVPlayerLayer }
-    var player: AVPlayer? {
-        get { playerLayer.player }
-        set {
-            playerLayer.player = newValue
-            playerLayer.videoGravity = .resizeAspect
-            backgroundColor = .black
-        }
-    }
-}
-
-struct PlayerLayerView: UIViewRepresentable {
-    let player: AVPlayer
-
-    func makeUIView(context: Context) -> PlayerContainerView {
-        let v = PlayerContainerView()
-        v.player = player
-        return v
-    }
-
-    func updateUIView(_ uiView: PlayerContainerView, context: Context) {
-        if uiView.player !== player { uiView.player = player }
-    }
-}
 
 struct PlayerView: View {
     @EnvironmentObject var app: AppModel
     let item: PlayItem
     @Environment(\.dismiss) private var dismiss
 
-    @State private var player: AVPlayer?
+    @StateObject private var engine = VLCEngine()
     @State private var channels: [PlayerChannel] = []
     @State private var idx: Int = 0
-    @State private var loading: Bool = false
+    @State private var loading: Bool = true
     @State private var errorMsg: String = ""
     @State private var osdTitle: String = ""
     @State private var osdSub: String = ""
     @State private var osdHint: String = ""
     @State private var showOsd: Bool = true
+    @State private var requestId = UUID()
     @FocusState private var focused: Bool
 
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
 
-            if let p = player {
-                PlayerLayerView(player: p)
-                    .ignoresSafeArea()
+            VLCSurface(engine: engine)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .ignoresSafeArea()
+
+            // Bouton plein écran : reçoit OK et toutes les flèches de la télécommande
+            Button {
+                engine.toggle()
+            } label: {
+                Color.clear
+                    .contentShape(Rectangle())
             }
+            .buttonStyle(PlainButtonStyle())
+            .focused($focused)
+            .focusEffectDisabled()
+            .onMoveCommand { dir in handle(dir) }
+            .onPlayPauseCommand { engine.toggle() }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-            // View invisible qui garde le focus pour recevoir les touches de la télécommande
-            Color.clear
-                .frame(width: 1, height: 1)
-                .focusable()
-                .focused($focused)
-
-            if loading {
+            if loading && errorMsg.isEmpty {
                 VStack(spacing: 14) {
                     ProgressView()
-                    Text("Chargement de la chaîne…")
+                    Text(channels.isEmpty ? "Chargement…" : "Chargement de la chaîne…")
                         .font(.system(size: 20, weight: .semibold))
                         .foregroundColor(.white)
                 }
@@ -71,17 +50,22 @@ struct PlayerView: View {
                 .background(RoundedRectangle(cornerRadius: 10).fill(Color.black.opacity(0.6)))
             }
 
-            if !errorMsg.isEmpty && !loading {
-                Text(errorMsg)
-                    .font(.system(size: 22, weight: .semibold))
-                    .foregroundColor(.white)
-                    .multilineTextAlignment(.center)
-                    .padding(26)
-                    .background(RoundedRectangle(cornerRadius: 10).fill(Color.black.opacity(0.7)))
-                    .padding(.horizontal, 120)
+            if !errorMsg.isEmpty {
+                VStack(spacing: 8) {
+                    Text(errorMsg)
+                        .font(.system(size: 22, weight: .semibold))
+                        .foregroundColor(.white)
+                        .multilineTextAlignment(.center)
+                    Text("Échap pour quitter")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundColor(Color(hex: 0xB9CDF5))
+                }
+                .padding(26)
+                .background(RoundedRectangle(cornerRadius: 10).fill(Color.black.opacity(0.7)))
+                .padding(.horizontal, 120)
             }
 
-            if showOsd {
+            if showOsd && errorMsg.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
                     Text(osdTitle)
                         .font(.system(size: 28, weight: .semibold))
@@ -99,29 +83,70 @@ struct PlayerView: View {
                 .background(RoundedRectangle(cornerRadius: 8).fill(Color.black.opacity(0.55)))
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 .padding(30)
+                .allowsHitTesting(false)
             }
         }
-        .onAppear { start() }
-        .onDisappear { player?.pause() }
-        .onMoveCommand { dir in handle(dir) }
-        .onPlayPauseCommand { togglePause() }
+        .ignoresSafeArea()
         .onExitCommand { quit() }
+        .onAppear {
+            DispatchQueue.main.async { focused = true }
+            start()
+        }
+        .onDisappear {
+            engine.stop()
+            engine.detachDrawable()
+        }
+        .onReceive(engine.$started) { started in
+            if started {
+                loading = false
+                errorMsg = ""
+                DispatchQueue.main.async { focused = true }
+            }
+        }
+        .onReceive(engine.$failure) { f in
+            if let f = f, !engine.started {
+                loading = false
+                errorMsg = f
+            }
+        }
     }
 
     private func start() {
         channels = item.channels
         idx = item.startIndex
-        focused = true
+        osdTitle = item.title
+        osdSub = item.subtitle
         if channels.isEmpty {
-            osdTitle = item.title
-            osdSub = item.subtitle
-            osdHint = item.isLive ? "Échap Quitter" : "◀ ▶ Avance / Recul · Pause · Échap Quitter"
-            if let url = item.url {
-                playURL(url)
+            osdHint = item.isLive ? "Échap Quitter" : "◀ ▶ Avance / Recul · OK Pause · Échap Quitter"
+            loading = true
+            errorMsg = ""
+            if let direct = item.directURL {
+                let req = UUID()
+                requestId = req
+                engine.open(url: direct.absoluteString, headers: [:], live: item.isLive)
+                armTimeout(req)
+            } else if let payload = item.item {
+                let req = UUID()
+                requestId = req
+                Task {
+                    let stream = await app.resolveStream(section: item.section, item: payload)
+                    DispatchQueue.main.async {
+                        guard self.requestId == req else { return }
+                        guard let s = stream else {
+                            self.loading = false
+                            self.errorMsg = "Flux indisponible pour cette vidéo."
+                            return
+                        }
+                        self.engine.open(url: s.url, headers: s.headers, live: self.item.isLive)
+                        self.armTimeout(req)
+                    }
+                }
             } else {
+                loading = false
                 errorMsg = "Lecture impossible pour cette source."
             }
         } else {
+            osdHint = "◀ ▶ Changer de chaîne · OK Pause · Échap Quitter"
             loadCurrent()
         }
     }
@@ -131,35 +156,39 @@ struct PlayerView: View {
         let ch = channels[idx]
         osdTitle = ch.title
         osdSub = ch.subtitle
-        osdHint = "◀ ▶ Changer de chaîne · Échap Quitter"
+        osdHint = "◀ ▶ Changer de chaîne · OK Pause · Échap Quitter"
         loading = true
         errorMsg = ""
-        player?.pause()
+        engine.stop()
         let requested = idx
+        let req = UUID()
+        requestId = req
         let payload = CatalogItem(id: ch.id, name: ch.title, cmd: ch.cmd)
         let section = ch.section
         Task {
-            let url = await app.resolveLink(section: section, item: payload)
+            let stream = await app.resolveStream(section: section, item: payload)
             DispatchQueue.main.async {
-                guard requested == self.idx else { return }
-                if let u = url {
-                    self.playURL(u)
-                } else {
+                guard requested == self.idx, self.requestId == req else { return }
+                guard let s = stream else {
                     self.loading = false
                     self.errorMsg = "Flux indisponible : " + ch.title
+                    return
                 }
+                self.engine.open(url: s.url, headers: s.headers, live: true)
+                self.armTimeout(req)
             }
         }
     }
 
-    private func playURL(_ url: URL) {
-        let p = AVPlayer(url: url)
-        p.automaticallyWaitsToMinimizeStalling = true
-        player = p
-        loading = false
-        errorMsg = ""
-        p.play()
-        focused = true
+    private func armTimeout(_ req: UUID) {
+        Task {
+            try? await Task.sleep(nanoseconds: 14_000_000_000)
+            await MainActor.run {
+                guard self.requestId == req, self.loading, !self.engine.started else { return }
+                self.loading = false
+                self.errorMsg = self.engine.failure ?? "Impossible de lire ce flux."
+            }
+        }
     }
 
     private func zap(_ dir: Int) {
@@ -173,16 +202,14 @@ struct PlayerView: View {
         case .left:
             if channels.count > 1 {
                 zap(-1)
-            } else if !item.isLive, let p = player {
-                let t = max(0, p.currentTime().seconds - 10)
-                p.seek(to: CMTime(seconds: t, preferredTimescale: 600))
+            } else if !item.isLive {
+                engine.seek(by: -10)
             }
         case .right:
             if channels.count > 1 {
                 zap(1)
-            } else if !item.isLive, let p = player {
-                let t = p.currentTime().seconds + 10
-                p.seek(to: CMTime(seconds: t, preferredTimescale: 600))
+            } else if !item.isLive {
+                engine.seek(by: 10)
             }
         case .up:
             if channels.count > 1 { zap(-1) }
@@ -193,17 +220,9 @@ struct PlayerView: View {
         }
     }
 
-    private func togglePause() {
-        guard let p = player else { return }
-        if p.rate == 0 {
-            p.play()
-        } else {
-            p.pause()
-        }
-    }
-
     private func quit() {
-        player?.pause()
+        engine.stop()
+        engine.detachDrawable()
         app.player = nil
         dismiss()
     }

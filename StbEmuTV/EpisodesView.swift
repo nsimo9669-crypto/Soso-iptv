@@ -3,9 +3,7 @@ import SwiftUI
 struct EpisodesView: View {
     @EnvironmentObject var app: AppModel
     @State private var sel: Int = 0
-    @FocusState private var focus: EpFocus?
-
-    enum EpFocus: Hashable { case ep(Int) }
+    @FocusState private var focused: Bool
 
     private var item: CatalogItem? { app.episodesItem }
 
@@ -20,65 +18,84 @@ struct EpisodesView: View {
 
     var body: some View {
         ZStack(alignment: .topLeading) {
-            HeaderView(section: "SERIES", title: item?.name ?? "")
-            leftList
-            rightInfo
-            footer
+            Button {
+                activateSelected()
+            } label: {
+                ZStack(alignment: .topLeading) {
+                    Color.clear
+                        .frame(width: 1280, height: 720)
+                        .contentShape(Rectangle())
+                    HeaderView(section: "SERIES", title: item?.name ?? "")
+                    leftList
+                    rightInfo
+                    footer
+                }
+                .frame(width: 1280, height: 720, alignment: .topLeading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(PlainButtonStyle())
+            .focused($focused)
+            .focusEffectDisabled()
+            .onMoveCommand { dir in move(dir) }
         }
+        .frame(width: 1280, height: 720, alignment: .topLeading)
         .onExitCommand { app.back() }
+        .onAppear {
+            DispatchQueue.main.async { focused = true }
+            clampSel()
+        }
+        .onChange(of: rows.count) { _ in
+            sel = 0
+            clampSel()
+        }
+    }
+
+    private func clampSel() {
+        let count = rows.count
+        if count == 0 { sel = 0 } else { sel = min(max(0, sel), count - 1) }
     }
 
     private var leftList: some View {
-        ScrollViewReader { proxy in
-            ScrollView(.vertical, showsIndicators: false) {
-                VStack(spacing: 8) {
-                    if let it = item {
-                        ForEach(it.seasons) { season in
-                            HStack {
-                                Text("SAISON \(season.number)")
-                                    .font(.system(size: 15, weight: .semibold))
-                                    .foregroundColor(.white)
-                                Spacer(minLength: 0)
-                            }
-                            .padding(.horizontal, 12)
-                            .frame(width: 352, height: 40)
-                            .background(RoundedRectangle(cornerRadius: 5).fill(Color(hex: 0x092678, alpha: 0.55)))
-                            .overlay(RoundedRectangle(cornerRadius: 5).stroke(Color(hex: 0x6EA0FF, alpha: 0.30), lineWidth: 1))
-
-                            ForEach(season.episodes) { ep in
-                                let idx = rowIndex(ep.id)
-                                Button {
-                                    sel = idx
-                                    app.playEpisode(ep, seriesName: it.name)
-                                } label: {
-                                    epRow(idx, ep)
-                                }
-                                .buttonStyle(PlainButtonStyle())
-                                .focused($focus, equals: .ep(idx))
-                                .id(idx)
-                            }
+        let all = rows
+        let total = all.count
+        let visibleCount = 5
+        let start = total <= visibleCount ? 0 : min(max(0, sel - 2), total - visibleCount)
+        let end = min(total, start + visibleCount)
+        let slice: [(season: Int, episode: Episode)] = start < end ? Array(all[start..<end]) : []
+        return ZStack(alignment: .top) {
+            VStack(spacing: 8) {
+                if total == 0 {
+                    Text("Chargement des épisodes…")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundColor(.white)
+                        .frame(width: 352, height: 54)
+                }
+                ForEach(Array(slice.enumerated()), id: \.offset) { off, row in
+                    let idx = start + off
+                    if idx == 0 || all[idx].season != all[idx - 1].season {
+                        HStack {
+                            Text("SAISON \(row.season)")
+                                .font(.system(size: 15, weight: .semibold))
+                                .foregroundColor(.white)
+                            Spacer(minLength: 0)
                         }
+                        .padding(.horizontal, 12)
+                        .frame(width: 352, height: 36)
+                        .background(RoundedRectangle(cornerRadius: 5).fill(Color(hex: 0x092678, alpha: 0.55)))
+                        .overlay(RoundedRectangle(cornerRadius: 5).stroke(Color(hex: 0x6EA0FF, alpha: 0.30), lineWidth: 1))
                     }
+                    epRow(idx, row.episode)
                 }
-                .padding(.vertical, 4)
+                Spacer(minLength: 0)
             }
-            .frame(width: 352, height: 520, alignment: .top)
-            .offset(x: 150, y: 94)
-            .onChange(of: focus) { f in
-                if case .ep(let i) = f {
-                    sel = i
-                    withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo(i, anchor: .center) }
-                }
-            }
+            .padding(.vertical, 4)
         }
-    }
-
-    private func rowIndex(_ epId: String) -> Int {
-        rows.firstIndex { $0.episode.id == epId } ?? 0
+        .frame(width: 352, height: 520, alignment: .top)
+        .offset(x: 150, y: 94)
     }
 
     private func epRow(_ i: Int, _ ep: Episode) -> some View {
-        let isSel = focus == .ep(i)
+        let isSel = i == sel
         return HStack(spacing: 10) {
             ZStack {
                 Color.white
@@ -141,5 +158,24 @@ struct EpisodesView: View {
             .font(.system(size: 15, weight: .semibold))
             .foregroundColor(Color(hex: 0xE2ECFF))
             .offset(x: 150, y: 720 - 76)
+    }
+
+    private func move(_ dir: MoveCommandDirection) {
+        let count = rows.count
+        guard count > 0 else { return }
+        switch dir {
+        case .up:
+            sel = max(0, sel - 1)
+        case .down:
+            sel = min(count - 1, sel + 1)
+        default:
+            break
+        }
+    }
+
+    private func activateSelected() {
+        let all = rows
+        guard sel >= 0, sel < all.count, let it = item else { return }
+        app.playEpisode(all[sel].episode, seriesName: it.name)
     }
 }
