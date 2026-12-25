@@ -420,6 +420,17 @@ struct TvView: View {
         case .right:
             if area == .tools {
                 area = .list
+            } else if mode == .channels {
+                let list = channels
+                if sel >= 0, sel < list.count {
+                    stopPreview()
+                    app.playChannel(list, index: sel)
+                }
+            } else {
+                let list = cats
+                if sel >= 0, sel < list.count {
+                    openChannels(list[sel].id, list[sel].title)
+                }
             }
         case .up:
             if area == .tools {

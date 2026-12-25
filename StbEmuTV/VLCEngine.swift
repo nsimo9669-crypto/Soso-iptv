@@ -26,7 +26,8 @@ final class VLCEngine: NSObject, ObservableObject, VLCMediaPlayerDelegate {
     @Published var failure: String? = nil
     @Published var isBuffering = false
     @Published var audioTrackName: String = ""
-    @Published var subtitleName: String = "DÉSACTIVÉS"
+    @Published var subtitleName: String = "AUCUN"
+    @Published var subtitleCount: Int = 0
 
     var isPlaying = false
     var position: Double = 0
@@ -108,7 +109,8 @@ final class VLCEngine: NSObject, ObservableObject, VLCMediaPlayerDelegate {
         failure = nil
         position = 0
         audioTrackName = ""
-        subtitleName = "DÉSACTIVÉS"
+        subtitleName = "AUCUN"
+        subtitleCount = 0
         player.delegate = self
 
         let media = VLCMedia(url: address)
@@ -218,40 +220,53 @@ final class VLCEngine: NSObject, ObservableObject, VLCMediaPlayerDelegate {
 
     // MARK: - Pistes audio / sous-titres
 
-    private func audioIndexes() -> [Int32] {
-        ((player.audioTrackIndexes as? [Any])?.compactMap { ($0 as? NSNumber)?.int32Value }) ?? []
+    /// Pistes audio réelles uniquement : l'index -1 (« Disable ») de libVLC
+    /// ne doit jamais être proposé ni sélectionné, sinon plus aucun son.
+    private func audioTracks() -> [(id: Int32, name: String)] {
+        let rawIdx = ((player.audioTrackIndexes as? [Any])?.compactMap { ($0 as? NSNumber)?.int32Value }) ?? []
+        let rawNames = ((player.audioTrackNames as? [Any])?.compactMap { $0 as? String }) ?? []
+        var out: [(id: Int32, name: String)] = []
+        for (i, idx) in rawIdx.enumerated() where idx >= 0 {
+            let name = i < rawNames.count ? rawNames[i] : "PISTE \(idx)"
+            let low = name.lowercased()
+            if low.contains("disable") || low.contains("d\u{00E9}sactiv") { continue }
+            out.append((idx, name))
+        }
+        return out
     }
 
-    private func audioNames() -> [String] {
-        ((player.audioTrackNames as? [Any])?.compactMap { $0 as? String }) ?? []
+    private func subTracks() -> [(id: Int32, name: String)] {
+        let rawIdx = ((player.videoSubTitlesIndexes as? [Any])?.compactMap { ($0 as? NSNumber)?.int32Value }) ?? []
+        let rawNames = ((player.videoSubTitlesNames as? [Any])?.compactMap { $0 as? String }) ?? []
+        var out: [(id: Int32, name: String)] = []
+        for (i, idx) in rawIdx.enumerated() where idx >= 0 {
+            let name = i < rawNames.count ? rawNames[i] : "S\u{00C9}RIE \(idx)"
+            let low = name.lowercased()
+            if low.contains("disable") || low.contains("d\u{00E9}sactiv") { continue }
+            out.append((idx, name))
+        }
+        return out
     }
 
-    private func subIndexes() -> [Int32] {
-        ((player.videoSubTitlesIndexes as? [Any])?.compactMap { ($0 as? NSNumber)?.int32Value }) ?? []
-    }
-
-    private func subNames() -> [String] {
-        ((player.videoSubTitlesNames as? [Any])?.compactMap { $0 as? String }) ?? []
-    }
+    private func audioIndexes() -> [Int32] { audioTracks().map { $0.id } }
 
     private func refreshTrackLabels() {
-        let names = audioNames()
-        let idxs = audioIndexes()
+        let tracks = audioTracks()
         let cur = player.currentAudioTrackIndex
-        if let i = idxs.firstIndex(of: cur), i < names.count {
-            audioTrackName = names[i]
-        } else if !names.isEmpty {
-            audioTrackName = names[0]
-        }
-        let sNames = subNames()
-        let sIdx = subIndexes()
-        let curS = player.currentVideoSubTitleIndex
-        if curS < 0 {
-            subtitleName = "DÉSACTIVÉS"
-        } else if let i = sIdx.firstIndex(of: curS), i < sNames.count {
-            subtitleName = sNames[i]
+        if let t = tracks.first(where: { $0.id == cur }) {
+            audioTrackName = t.name
+        } else if let t = tracks.first {
+            audioTrackName = t.name
         } else {
-            subtitleName = "DÉSACTIVÉS"
+            audioTrackName = ""
+        }
+        let subs = subTracks()
+        subtitleCount = subs.count
+        let curS = player.currentVideoSubTitleIndex
+        if let t = subs.first(where: { $0.id == curS }) {
+            subtitleName = t.name
+        } else {
+            subtitleName = "AUCUN"
         }
     }
 
@@ -259,10 +274,9 @@ final class VLCEngine: NSObject, ObservableObject, VLCMediaPlayerDelegate {
     /// défaut la piste d'origine du flux (VO) et aucun sous-titre.
     private func applyTracksOnce() {
         guard !tracksApplied else { return }
-        let idxs = audioIndexes()
-        guard !idxs.isEmpty else { return }
+        let tracks = audioTracks()
+        guard !tracks.isEmpty else { return }
         tracksApplied = true
-        let names = audioNames()
         var target: Int32? = nil
         if preferredAudio != "original" {
             let keys: [String]
@@ -273,25 +287,28 @@ final class VLCEngine: NSObject, ObservableObject, VLCMediaPlayerDelegate {
             case "es": keys = ["espa", "spa", "es"]
             default: keys = []
             }
-            for (i, n) in names.enumerated() where i < idxs.count {
-                let l = n.lowercased()
-                if keys.contains(where: { l.contains($0) }) { target = idxs[i]; break }
+            for t in tracks {
+                let l = t.name.lowercased()
+                if keys.contains(where: { l.contains($0) }) { target = t.id; break }
             }
         }
-        if target == nil { target = idxs.first }
-        if let t = target, t != player.currentAudioTrackIndex {
+        // Par défaut on garde la piste déjà active si elle est valide, sinon
+        // la première piste réelle (jamais l'index -1 qui coupe le son).
+        if target == nil {
+            let cur = player.currentAudioTrackIndex
+            target = tracks.first(where: { $0.id == cur })?.id ?? tracks.first?.id
+        }
+        if let t = target, t >= 0, t != player.currentAudioTrackIndex {
             player.currentAudioTrackIndex = t
         }
-        // Sous-titres : désactivés par défaut.
-        let sIdx = subIndexes()
-        let sNames = subNames()
+        let subs = subTracks()
         if preferredSubs == "off" {
             if player.currentVideoSubTitleIndex >= 0 { player.currentVideoSubTitleIndex = -1 }
         } else {
             let keys: [String] = preferredSubs == "fr" ? ["fran", "fre", "fra", "fr"] : ["engl", "eng", "en"]
-            for (i, n) in sNames.enumerated() where i < sIdx.count {
-                if keys.contains(where: { n.lowercased().contains($0) }) {
-                    player.currentVideoSubTitleIndex = sIdx[i]
+            for t in subs {
+                if keys.contains(where: { t.name.lowercased().contains($0) }) {
+                    player.currentVideoSubTitleIndex = t.id
                     break
                 }
             }
@@ -300,24 +317,26 @@ final class VLCEngine: NSObject, ObservableObject, VLCMediaPlayerDelegate {
     }
 
     func cycleAudio() {
-        let idxs = audioIndexes()
-        guard !idxs.isEmpty else { return }
+        let tracks = audioTracks()
+        guard !tracks.isEmpty else { return }
         let cur = player.currentAudioTrackIndex
-        let i = idxs.firstIndex(of: cur) ?? 0
-        player.currentAudioTrackIndex = idxs[(i + 1) % idxs.count]
+        let i = tracks.firstIndex(where: { $0.id == cur }) ?? 0
+        let next = tracks[(i + 1) % tracks.count].id
+        if next >= 0 {
+            player.currentAudioTrackIndex = next
+            if next == -1 { player.currentAudioTrackIndex = cur }
+        }
         refreshTrackLabels()
     }
 
     func cycleSubtitle() {
-        let idxs = subIndexes()
+        let subs = subTracks()
         let cur = player.currentVideoSubTitleIndex
+        if subs.isEmpty { player.currentVideoSubTitleIndex = -1; refreshTrackLabels(); return }
         if cur < 0 {
-            if let first = idxs.first(where: { $0 >= 0 }) {
-                player.currentVideoSubTitleIndex = first
-            }
-        } else if let i = idxs.firstIndex(of: cur), i + 1 < idxs.count {
-            let nxt = idxs[i + 1]
-            player.currentVideoSubTitleIndex = nxt >= 0 ? nxt : -1
+            player.currentVideoSubTitleIndex = subs[0].id
+        } else if let i = subs.firstIndex(where: { $0.id == cur }), i + 1 < subs.count {
+            player.currentVideoSubTitleIndex = subs[i + 1].id
         } else {
             player.currentVideoSubTitleIndex = -1
         }
@@ -421,11 +440,13 @@ final class VLCEngine: NSObject, ObservableObject {
     @Published var failure: String? = nil
     @Published var isBuffering = false
     @Published var audioTrackName: String = ""
-    @Published var subtitleName: String = "DÉSACTIVÉS"
+    @Published var subtitleName: String = "AUCUN"
+    @Published var subtitleCount: Int = 0
     var isPlaying = false
     var position: Double = 0
 
     func attach(_ view: UIView) {}
+    func reactivateAudio() {}
     func open(url: String, headers: [String: String], live: Bool, settings: AppSettings = AppSettings()) {
         failure = "Lecteur libVLC indisponible dans cette compilation."
     }

@@ -24,6 +24,8 @@ final class StalkerClient {
     private(set) var token: String = ""
     private(set) var endpoint: String = ""
     private let endpoints: [String]
+    private let connectLock = NSLock()
+    private var connectTask: Task<String, Error>?
 
     init(source: Source) {
         var raw = source.url.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -151,6 +153,7 @@ final class StalkerClient {
     private func program(_ p: [String: Any]) -> EPGProgram? {
         let start = num(p["start_timestamp"]) > 0 ? num(p["start_timestamp"]) : num(p["time"])
         var stop = num(p["stop_timestamp"]) > 0 ? num(p["stop_timestamp"]) : num(p["time_to"])
+        if start < 900_000_000 { return nil }
         if stop <= start { stop = start + 1800 }
         let title = (p["name"] as? String) ?? (p["title"] as? String) ?? ""
         if title.isEmpty { return nil }
@@ -203,8 +206,27 @@ final class StalkerClient {
         return fn.isEmpty ? mac : fn
     }
 
+    /// Une seule poignée de main à la fois : deux handshakes simultanés pour
+    /// la même MAC font expirer le jeton de l'autre (EPG vide, liens en échec).
+    func sharedConnect() async throws -> String {
+        connectLock.lock()
+        if !token.isEmpty { connectLock.unlock(); return "" }
+        if let t = connectTask { connectLock.unlock(); return try await t.value }
+        let task = Task { try await self.connect() }
+        connectTask = task
+        connectLock.unlock()
+        do {
+            let name = try await task.value
+            connectLock.lock(); connectTask = nil; connectLock.unlock()
+            return name
+        } catch {
+            connectLock.lock(); connectTask = nil; connectLock.unlock()
+            throw error
+        }
+    }
+
     private func ensureSession() async {
-        if token.isEmpty { _ = try? await connect() }
+        if token.isEmpty { _ = try? await sharedConnect() }
     }
 
     // MARK: - Genres
@@ -444,21 +466,36 @@ final class StalkerClient {
 
     func tvEpg(_ channelId: String) async -> [EPGProgram] {
         await ensureSession()
+        var list = await fetchShortEpg(channelId)
+        if list.isEmpty {
+            token = ""
+            _ = try? await sharedConnect()
+            list = await fetchShortEpg(channelId)
+        }
+        return list
+    }
+
+    private func fetchShortEpg(_ channelId: String) async -> [EPGProgram] {
         guard let js = await call(["type": "itv", "action": "get_short_epg", "ch_id": channelId, "size": "10"]) else { return [] }
         var out: [EPGProgram] = []
-        if let l = js as? [[String: Any]] {
-            out = l.compactMap(program)
-        } else {
-            let d = dict(js)
-            if let l = d["data"] as? [[String: Any]] {
-                out = l.compactMap(program)
-            } else if let dd = d["data"] as? [String: Any] {
-                for (_, v) in dd {
-                    if let p = v as? [String: Any], let pr = program(p) { out.append(pr) }
+        func collect(_ any: Any?) {
+            if let l = any as? [[String: Any]] {
+                for p in l { if let pr = program(p) { out.append(pr) } }
+            } else if let d = any as? [String: Any] {
+                if let data = d["data"] { collect(data) }
+                else {
+                    for (_, v) in d { collect(v) }
                 }
             }
         }
-        return out.sorted { $0.start < $1.start }
+        collect(js)
+        if out.isEmpty, let jsData = js as? [[String: Any]] {
+            out = jsData.compactMap(program)
+        }
+        // Dédoublonne par horaire de début.
+        var seen = Set<Double>()
+        let unique = out.sorted { $0.start < $1.start }.filter { seen.insert($0.start).inserted }
+        return unique
     }
 
     // MARK: - VOD / Séries
@@ -818,7 +855,7 @@ final class StalkerClient {
         for pass in 0..<2 {
             if pass == 1 || token.isEmpty {
                 token = ""
-                _ = try? await connect()
+                _ = try? await sharedConnect()
                 headers = PlaybackIdentity(mac: mac, token: token, base: base).headers
             }
             for form in forms {

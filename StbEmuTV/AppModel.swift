@@ -70,6 +70,9 @@ final class AppModel: ObservableObject {
     private var xtream: XtreamClient?
     private var m3u: M3uClient?
     private var epgCache: [String: [EPGProgram]] = [:]
+    private var epgPending = Set<String>()
+    private var epgAttempts: [String: Int] = [:]
+    private var epgRetryTasks: [String: DispatchWorkItem] = [:]
     private var loadToken = UUID()
     private var loadTask: Task<Void, Never>?
     private var silentRefresh = false
@@ -366,6 +369,10 @@ final class AppModel: ObservableObject {
         xtream = nil
         m3u = nil
         epgCache = [:]
+        epgPending = []
+        epgAttempts = [:]
+        for (_, w) in epgRetryTasks { w.cancel() }
+        epgRetryTasks = [:]
         streamCache = [:]
         tvGenres = []
         vodGenres = []
@@ -575,7 +582,7 @@ final class AppModel: ObservableObject {
         loadTask = Task { [weak self] in
             guard let self else { return }
             do {
-                let name = try await c.connect()
+                let name = try await c.sharedConnect()
                 guard self.loadToken == token else { return }
                 DispatchQueue.main.async {
                     guard self.loadToken == token else { return }
@@ -919,33 +926,53 @@ final class AppModel: ObservableObject {
 
     func epgFor(_ ch: TVChannel) -> [EPGProgram] {
         if isDemo { return DemoData.epg(for: ch) }
-        return epgCache[ch.id] ?? []
+        if let cached = epgCache[ch.id], !cached.isEmpty { return cached }
+        if let n = ch.epgNow { return [n] }
+        return []
     }
 
     func loadEpgIfNeeded(_ ch: TVChannel) {
         if isDemo { return }
-        if epgCache[ch.id] != nil { return }
+        if let cached = epgCache[ch.id], !cached.isEmpty { return }
+        if epgPending.contains(ch.id) { return }
+        epgPending.insert(ch.id)
         let token = loadToken
+        let finish: ([EPGProgram]) -> Void = { [weak self] list in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                guard self.loadToken == token else { return }
+                self.epgPending.remove(ch.id)
+                if !list.isEmpty {
+                    self.epgCache[ch.id] = list
+                    self.epgAttempts[ch.id] = nil
+                    self.objectWillChange.send()
+                } else {
+                    let n = (self.epgAttempts[ch.id] ?? 0) + 1
+                    self.epgAttempts[ch.id] = n
+                    if n <= 3 {
+                        let work = DispatchWorkItem { [weak self] in
+                            guard let self, self.loadToken == token else { return }
+                            self.loadEpgIfNeeded(ch)
+                        }
+                        self.epgRetryTasks[ch.id]?.cancel()
+                        self.epgRetryTasks[ch.id] = work
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 2.5, execute: work)
+                    }
+                }
+            }
+        }
         if let xt = xtream {
             Task {
                 let list = await xt.epg(streamId: ch.id)
-                DispatchQueue.main.async {
-                    guard self.loadToken == token else { return }
-                    self.epgCache[ch.id] = list
-                    self.objectWillChange.send()
-                }
+                finish(list)
             }
-            return
-        }
-        if let st = stalker {
+        } else if let st = stalker {
             Task {
                 let list = await st.tvEpg(ch.id)
-                DispatchQueue.main.async {
-                    guard self.loadToken == token else { return }
-                    self.epgCache[ch.id] = list
-                    self.objectWillChange.send()
-                }
+                finish(list)
             }
+        } else {
+            DispatchQueue.main.async { self.epgPending.remove(ch.id) }
         }
     }
 

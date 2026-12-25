@@ -127,12 +127,12 @@ struct PlayerView: View {
 
     private var menuHint: String {
         if channels.count > 1 {
-            return "◀ ▶ Changer de chaîne · ▲ / ▼ Options · OK Pause · Échap Quitter"
+            return "▲ Menu · ▼ Options · OK Choisir · ◀ ▶ Chaîne · Échap Quitter"
         }
         if item.isLive {
-            return "▲ / ▼ Options · OK Pause · Échap Quitter"
+            return "▲ Menu · ▼ Options · OK Choisir · Échap Quitter"
         }
-        return "◀ ▶ Avance / Recul 10 s · ▲ / ▼ Options · OK Pause · Échap Quitter"
+        return "▲ Menu · ▼ Options · OK Choisir · ◀ ▶ Avance/Recul · Échap Quitter"
     }
 
     private var menuOptions: [MenuOption] {
@@ -146,7 +146,9 @@ struct PlayerView: View {
         }
         out.append(MenuOption(id: "audio", title: "PISTE AUDIO",
                               value: engine.audioTrackName.isEmpty ? "AUTO" : engine.audioTrackName))
-        out.append(MenuOption(id: "subs", title: "SOUS-TITRES", value: engine.subtitleName))
+        if engine.subtitleCount > 0 {
+            out.append(MenuOption(id: "subs", title: "SOUS-TITRES", value: engine.subtitleName))
+        }
         out.append(MenuOption(id: "aspect", title: "FORMAT D'IMAGE", value: app.settings.aspectLabel))
         return out
     }
@@ -155,16 +157,23 @@ struct PlayerView: View {
         let now = Date().timeIntervalSince1970
         let programs = menuPrograms
         let options = menuOptions
+        let liveTitle = currentChannel?.name ?? osdTitle
+        let currentProg = programs.first { $0.start <= now && now < $0.stop }
+        let subLine: String = {
+            if let c = currentProg { return "En cours : " + c.title }
+            if let ch = currentChannel, let n = ch.epgNow { return epgClock(n.start) + " · " + n.title }
+            return osdSub
+        }()
         return VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 14) {
                 Text("🇫🇷").font(.system(size: 30))
-                Text(osdTitle)
+                Text(liveTitle)
                     .font(.system(size: 40, weight: .semibold))
                     .foregroundColor(.white)
                     .lineLimit(1)
             }
-            if !osdSub.isEmpty {
-                Text(osdSub)
+            if !subLine.isEmpty {
+                Text(subLine)
                     .font(.system(size: 22, weight: .semibold))
                     .foregroundColor(Color(hex: 0xD7E5FF))
                     .lineLimit(2)
@@ -276,8 +285,15 @@ struct PlayerView: View {
 
     private func activateSelected() {
         let options = menuOptions
-        if showOsd, menuSel >= 0, menuSel < options.count {
-            triggerOption(options[menuSel].id)
+        if showOsd {
+            if menuSel < 0 {
+                // Premier OK : on entre dans les options pour pouvoir tout régler.
+                if let ch = currentChannel { app.loadEpgIfNeeded(ch) }
+                menuSel = 0
+                showOsdTemporarily(seconds: 12)
+            } else if menuSel < options.count {
+                triggerOption(options[menuSel].id)
+            }
         } else {
             engine.toggle()
         }

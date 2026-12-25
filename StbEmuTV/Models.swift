@@ -100,7 +100,7 @@ struct AppSettings: Codable, Equatable {
         ("original", "ORIGINALE"), ("fr", "FRANÇAIS"), ("en", "ANGLAIS"), ("ar", "ARABE"), ("es", "ESPAGNOL")
     ]
     static let subtitleChoices: [(String, String)] = [
-        ("off", "DÉSACTIVÉS"), ("fr", "FRANÇAIS"), ("en", "ANGLAIS")
+        ("off", "AUCUN"), ("fr", "FRANÇAIS"), ("en", "ANGLAIS")
     ]
     static let aspectChoices: [(String, String)] = [
         ("auto", "AUTO"), ("16:9", "16:9"), ("4:3", "4:3"), ("fill", "REMPLIR")
