@@ -95,6 +95,11 @@ struct TvView: View {
             CatchupSheet(channel: panelChannel, programs: panelPrograms)
         }
         .onAppear {
+            // En entrant dans une catégorie : curseur sur la première chaîne
+            // et lecture immédiate de l'aperçu.
+            mode = .channels
+            area = .list
+            sel = 0
             refreshSelection()
         }
         .onDisappear {

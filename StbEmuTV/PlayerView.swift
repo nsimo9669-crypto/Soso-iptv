@@ -3,7 +3,6 @@ import SwiftUI
 struct PlayerView: View {
     @EnvironmentObject var app: AppModel
     let item: PlayItem
-    @Environment(\.dismiss) private var dismiss
 
     @StateObject private var engine = VLCEngine()
     @State private var channels: [PlayerChannel] = []
@@ -768,8 +767,9 @@ struct PlayerView: View {
         osdTask?.cancel()
         engine.stop()
         engine.detachDrawable()
+        // Fermer par l'état (la feuille plein écran est pilotée par app.player) :
+        // un dismiss() en plus pouvait laisser la navigation sans focus.
         app.player = nil
-        dismiss()
     }
 
     // MARK: Reprise de lecture (VOD / séries)

@@ -154,10 +154,11 @@ struct NavigationSonore: ViewModifier {
                     }
                 }
             }
+            .defaultFocus($zone, .centre)
             .onChange(of: zone) { _, z in
                 guard actif, let z, z != .centre else { return }
                 onMove(direction(z))
-                armer()
+                DispatchQueue.main.async { zone = .centre }
             }
             .onAppear { armer() }
             .onChange(of: alternance) { _, _ in armer() }
@@ -197,16 +198,30 @@ struct NavigationSonore: ViewModifier {
         }
     }
 
+    /// Remet le focus sur le bouton central. La vue peut ne pas encore être
+    /// installée au premier essai (changement d'écran, retour de lecteur) : on
+    /// redemande aussi un peu plus tard, sans déranger une navigation en cours.
     private func armer() {
         DispatchQueue.main.async {
-            if zone != .centre {
-                zone = .centre
-            } else {
-                // Même valeur : on la repose pour que le focus revienne
-                // réellement au centre après une feuille ou un lecteur fermé.
-                zone = nil
-                DispatchQueue.main.async { zone = .centre }
-            }
+            if zone != .centre { zone = .centre } else { reaffirmer() }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { reaffirmer() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { reaffirmer() }
+    }
+
+    private func reaffirmer() {
+        guard actif else { return }
+        switch zone {
+        case .centre?:
+            // Même valeur : on la repose pour que le focus revienne réellement
+            // au centre après une feuille ou un lecteur fermé.
+            zone = nil
+            DispatchQueue.main.async { zone = .centre }
+        case nil:
+            zone = .centre
+        default:
+            // L'utilisateur a déjà déplacé le focus : on n'y touche pas.
+            break
         }
     }
 }

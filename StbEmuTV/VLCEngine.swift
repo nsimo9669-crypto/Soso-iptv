@@ -17,6 +17,12 @@ import TVVLCKit
 
 /// Moteur de lecture libVLC (TVVLCKit) : lit tous les flux IPTV (MPEG-TS, HLS,
 /// MKV, RTMP…) avec les en-têtes MAG du portail Stalker.
+///
+/// Deux lecteurs alternés (méthode Haizer) : pendant un changement de chaîne,
+/// la nouvelle démarre sur le lecteur qui n'est PAS affiché. L'ancienne reste
+/// à l'écran et au son jusqu'à ce que la nouvelle soit vraiment prête, puis on
+/// bascule d'un seul coup : plus aucune coupure ni écran noir entre deux
+/// chaînes.
 final class VLCEngine: NSObject, ObservableObject, VLCMediaPlayerDelegate {
 
     /// Une seule publication quand la première image arrive ou en cas d'échec :
@@ -28,15 +34,20 @@ final class VLCEngine: NSObject, ObservableObject, VLCMediaPlayerDelegate {
     @Published var audioTrackName: String = ""
     @Published var subtitleName: String = "AUCUN"
     @Published var subtitleCount: Int = 0
+    /// Lecteur affiché : 0 ou 1.
+    @Published private(set) var affiche: Int = 0
 
     var isPlaying = false
     var position: Double = 0
     /// Durée estimée du film en cours (pour la barre de progression VOD).
     var duration: Double = 0
 
-    let player = VLCMediaPlayer()
+    private let joueurs: [VLCMediaPlayer] = [VLCMediaPlayer(), VLCMediaPlayer()]
+    /// Lecteur qui prépare la chaîne suivante pendant un changement.
+    private var enAttente: Int? = nil
     private var ticker: Timer?
     private var watchdog: Timer?
+    private var veilleToken = UUID()
     private var audioReady = false
     private var lastURL = ""
     private var lastHeaders: [String: String] = [:]
@@ -47,9 +58,11 @@ final class VLCEngine: NSObject, ObservableObject, VLCMediaPlayerDelegate {
     private var preferredSubs = "off"
     private var interruptionObserver: NSObjectProtocol?
 
+    private var joueurActif: VLCMediaPlayer { joueurs[affiche] }
+
     override init() {
         super.init()
-        player.delegate = self
+        for j in joueurs { j.delegate = self }
         AudioSessionSetup.configure()
         interruptionObserver = NotificationCenter.default.addObserver(
             forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] note in
@@ -78,9 +91,14 @@ final class VLCEngine: NSObject, ObservableObject, VLCMediaPlayerDelegate {
         } catch {}
     }
 
-    func attach(_ view: UIView) {
-        if (player.drawable as? UIView) !== view {
-            player.drawable = view
+    /// Branche les deux surfaces vidéo (une par lecteur) : celle du lecteur
+    /// affiché est visible, l'autre sert à préparer la chaîne suivante.
+    func attacher(_ vues: [UIView]) {
+        guard vues.count >= 2 else { return }
+        for i in 0..<2 {
+            if (joueurs[i].drawable as? UIView) !== vues[i] {
+                joueurs[i].drawable = vues[i]
+            }
         }
     }
 
@@ -103,20 +121,27 @@ final class VLCEngine: NSObject, ObservableObject, VLCMediaPlayerDelegate {
         lastHeaders = headers
         lastLive = live
         lastSettings = settings
-        tracksApplied = false
         preferredAudio = settings.audioLanguage
         preferredSubs = settings.subtitles
 
-        started = false
-        isPlaying = false
-        isBuffering = true
-        failure = nil
-        position = 0
-        duration = 0
-        audioTrackName = ""
-        subtitleName = "AUCUN"
-        subtitleCount = 0
-        player.delegate = self
+        // Rien à l'écran : le flux part sur le lecteur affiché. Une chaîne est
+        // déjà en cours : la nouvelle se prépare sur l'autre lecteur, caché.
+        let dejaEnCours = started || joueurActif.isPlaying
+        let cible = dejaEnCours ? (1 - affiche) : affiche
+        if let att = enAttente, att != cible { joueurs[att].stop() }
+        if !dejaEnCours {
+            tracksApplied = false
+            started = false
+            isPlaying = false
+            isBuffering = true
+            failure = nil
+            position = 0
+            duration = 0
+            audioTrackName = ""
+            subtitleName = "AUCUN"
+            subtitleCount = 0
+        }
+        enAttente = dejaEnCours ? cible : nil
 
         let media = VLCMedia(url: address)
         let agent = headers["User-Agent"] ?? "VLC/3.0.20 LibVLC/3.0.20"
@@ -174,11 +199,48 @@ final class VLCEngine: NSObject, ObservableObject, VLCMediaPlayerDelegate {
             if !code.isEmpty { media.addOption(":sub-language=\(code)") }
         }
 
-        player.stop()
-        player.media = media
-        player.play()
+        let joueur = joueurs[cible]
+        joueur.stop()
+        joueur.media = media
+        joueur.play()
         startTicker()
-        startWatchdog()
+        armerChienDeGarde(cible)
+    }
+
+    /// Bascule instantanée vers le lecteur dont le flux vient de démarrer :
+    /// la nouvelle chaîne s'affiche, l'ancienne est arrêtée aussitôt.
+    private func basculer(sur idx: Int) {
+        guard enAttente == idx else { return }
+        let ancien = affiche
+        enAttente = nil
+        if idx != affiche { affiche = idx }
+        started = true
+        isPlaying = true
+        isBuffering = false
+        failure = nil
+        tracksApplied = false
+        if ancien != idx { joueurs[ancien].stop() }
+        activateAudioSession()
+        applyTracksOnce()
+    }
+
+    /// La chaîne demandée n'a pas pu démarrer : on la montre avec son message
+    /// d'erreur (comportement d'avant : impossible de lire ce flux).
+    private func echecBascule(_ idx: Int) {
+        guard enAttente == idx else { return }
+        let ancien = affiche
+        enAttente = nil
+        if idx != affiche { affiche = idx }
+        if ancien != idx { joueurs[ancien].stop() }
+        started = false
+        isPlaying = false
+        isBuffering = false
+        failure = "libVLC n'a pas pu ouvrir ce flux."
+        position = 0
+        duration = 0
+        audioTrackName = ""
+        subtitleName = "AUCUN"
+        subtitleCount = 0
     }
 
     /// Relance le même flux avec d'autres réglages (changement de format
@@ -194,9 +256,12 @@ final class VLCEngine: NSObject, ObservableObject, VLCMediaPlayerDelegate {
         // interroger libVLC toutes les 0,5 s après la fermeture (source de
         // plantages aléatoires quand la vue du lecteur n'existe plus).
         ticker?.invalidate(); ticker = nil
+        enAttente = nil
+        veilleToken = UUID()
         // Comme Haizer : on arrête sans vider media (le remettre à nil coupait
         // le son de la chaîne suivante et pouvait laisser la surface noire).
-        player.stop()
+        joueurs[0].stop()
+        joueurs[1].stop()
         started = false
         isPlaying = false
         isBuffering = false
@@ -206,26 +271,28 @@ final class VLCEngine: NSObject, ObservableObject, VLCMediaPlayerDelegate {
     }
 
     func toggle() {
-        if player.isPlaying {
-            player.pause()
+        let p = joueurActif
+        if p.isPlaying {
+            p.pause()
         } else {
-            player.play()
+            p.play()
         }
     }
 
     func seek(to seconds: Double) {
         let target = max(0, seconds)
-        player.time = VLCTime(int: Int32(min(target, 86_400) * 1000))
+        joueurActif.time = VLCTime(int: Int32(min(target, 86_400) * 1000))
         position = target
     }
 
     func seek(by seconds: Double) {
-        let current = Double(player.time.intValue) / 1000
+        let current = Double(joueurActif.time.intValue) / 1000
         seek(to: current + seconds)
     }
 
     func detachDrawable() {
-        player.drawable = nil
+        joueurs[0].drawable = nil
+        joueurs[1].drawable = nil
     }
 
     // MARK: - Pistes audio / sous-titres
@@ -233,8 +300,9 @@ final class VLCEngine: NSObject, ObservableObject, VLCMediaPlayerDelegate {
     /// Pistes audio réelles uniquement : l'index -1 (« Disable ») de libVLC
     /// ne doit jamais être proposé ni sélectionné, sinon plus aucun son.
     private func audioTracks() -> [(id: Int32, name: String)] {
-        let rawIdx = ((player.audioTrackIndexes as? [Any])?.compactMap { ($0 as? NSNumber)?.int32Value }) ?? []
-        let rawNames = ((player.audioTrackNames as? [Any])?.compactMap { $0 as? String }) ?? []
+        let p = joueurActif
+        let rawIdx = ((p.audioTrackIndexes as? [Any])?.compactMap { ($0 as? NSNumber)?.int32Value }) ?? []
+        let rawNames = ((p.audioTrackNames as? [Any])?.compactMap { $0 as? String }) ?? []
         var out: [(id: Int32, name: String)] = []
         for (i, idx) in rawIdx.enumerated() where idx >= 0 {
             let name = i < rawNames.count ? rawNames[i] : "PISTE \(idx)"
@@ -246,8 +314,9 @@ final class VLCEngine: NSObject, ObservableObject, VLCMediaPlayerDelegate {
     }
 
     private func subTracks() -> [(id: Int32, name: String)] {
-        let rawIdx = ((player.videoSubTitlesIndexes as? [Any])?.compactMap { ($0 as? NSNumber)?.int32Value }) ?? []
-        let rawNames = ((player.videoSubTitlesNames as? [Any])?.compactMap { $0 as? String }) ?? []
+        let p = joueurActif
+        let rawIdx = ((p.videoSubTitlesIndexes as? [Any])?.compactMap { ($0 as? NSNumber)?.int32Value }) ?? []
+        let rawNames = ((p.videoSubTitlesNames as? [Any])?.compactMap { $0 as? String }) ?? []
         var out: [(id: Int32, name: String)] = []
         for (i, idx) in rawIdx.enumerated() where idx >= 0 {
             let name = i < rawNames.count ? rawNames[i] : "S\u{00C9}RIE \(idx)"
@@ -261,8 +330,9 @@ final class VLCEngine: NSObject, ObservableObject, VLCMediaPlayerDelegate {
     private func audioIndexes() -> [Int32] { audioTracks().map { $0.id } }
 
     private func refreshTrackLabels() {
+        let p = joueurActif
         let tracks = audioTracks()
-        let cur = player.currentAudioTrackIndex
+        let cur = p.currentAudioTrackIndex
         if let t = tracks.first(where: { $0.id == cur }) {
             audioTrackName = t.name
         } else if let t = tracks.first {
@@ -272,7 +342,7 @@ final class VLCEngine: NSObject, ObservableObject, VLCMediaPlayerDelegate {
         }
         let subs = subTracks()
         subtitleCount = subs.count
-        let curS = player.currentVideoSubTitleIndex
+        let curS = p.currentVideoSubTitleIndex
         if let t = subs.first(where: { $0.id == curS }) {
             subtitleName = t.name
         } else {
@@ -284,6 +354,7 @@ final class VLCEngine: NSObject, ObservableObject, VLCMediaPlayerDelegate {
     /// défaut la piste d'origine du flux (VO) et aucun sous-titre.
     private func applyTracksOnce() {
         guard !tracksApplied else { return }
+        let p = joueurActif
         let tracks = audioTracks()
         guard !tracks.isEmpty else { return }
         tracksApplied = true
@@ -305,20 +376,20 @@ final class VLCEngine: NSObject, ObservableObject, VLCMediaPlayerDelegate {
         // Par défaut on garde la piste déjà active si elle est valide, sinon
         // la première piste réelle (jamais l'index -1 qui coupe le son).
         if target == nil {
-            let cur = player.currentAudioTrackIndex
+            let cur = p.currentAudioTrackIndex
             target = tracks.first(where: { $0.id == cur })?.id ?? tracks.first?.id
         }
-        if let t = target, t >= 0, t != player.currentAudioTrackIndex {
-            player.currentAudioTrackIndex = t
+        if let t = target, t >= 0, t != p.currentAudioTrackIndex {
+            p.currentAudioTrackIndex = t
         }
         let subs = subTracks()
         if preferredSubs == "off" {
-            if player.currentVideoSubTitleIndex >= 0 { player.currentVideoSubTitleIndex = -1 }
+            if p.currentVideoSubTitleIndex >= 0 { p.currentVideoSubTitleIndex = -1 }
         } else {
             let keys: [String] = preferredSubs == "fr" ? ["fran", "fre", "fra", "fr"] : ["engl", "eng", "en"]
             for t in subs {
                 if keys.contains(where: { t.name.lowercased().contains($0) }) {
-                    player.currentVideoSubTitleIndex = t.id
+                    p.currentVideoSubTitleIndex = t.id
                     break
                 }
             }
@@ -327,40 +398,46 @@ final class VLCEngine: NSObject, ObservableObject, VLCMediaPlayerDelegate {
     }
 
     func cycleAudio() {
+        let p = joueurActif
         let tracks = audioTracks()
         guard !tracks.isEmpty else { return }
-        let cur = player.currentAudioTrackIndex
+        let cur = p.currentAudioTrackIndex
         let i = tracks.firstIndex(where: { $0.id == cur }) ?? 0
         let next = tracks[(i + 1) % tracks.count].id
         if next >= 0 {
-            player.currentAudioTrackIndex = next
-            if next == -1 { player.currentAudioTrackIndex = cur }
+            p.currentAudioTrackIndex = next
+            if next == -1 { p.currentAudioTrackIndex = cur }
         }
         refreshTrackLabels()
     }
 
     func cycleSubtitle() {
+        let p = joueurActif
         let subs = subTracks()
-        let cur = player.currentVideoSubTitleIndex
-        if subs.isEmpty { player.currentVideoSubTitleIndex = -1; refreshTrackLabels(); return }
+        let cur = p.currentVideoSubTitleIndex
+        if subs.isEmpty { p.currentVideoSubTitleIndex = -1; refreshTrackLabels(); return }
         if cur < 0 {
-            player.currentVideoSubTitleIndex = subs[0].id
+            p.currentVideoSubTitleIndex = subs[0].id
         } else if let i = subs.firstIndex(where: { $0.id == cur }), i + 1 < subs.count {
-            player.currentVideoSubTitleIndex = subs[i + 1].id
+            p.currentVideoSubTitleIndex = subs[i + 1].id
         } else {
-            player.currentVideoSubTitleIndex = -1
+            p.currentVideoSubTitleIndex = -1
         }
         refreshTrackLabels()
     }
 
     /// Lit l'état réel du lecteur (appelé par la boucle de contrôle).
     private func refreshFromPlayer() {
-        let playing = player.isPlaying
-        let ms = Double(player.time.intValue)
+        // Filet de sécurité : la chaîne en attente a démarré (notification
+        // libVLC manquée) → on bascule.
+        if let att = enAttente, joueurs[att].isPlaying { basculer(sur: att) }
+        let p = joueurActif
+        let playing = p.isPlaying
+        let ms = Double(p.time.intValue)
         if ms.isFinite, ms >= 0 { position = ms / 1000 }
         // Durée estimée : temps écoulé / fraction lue par libVLC.
         if !lastLive, duration <= 0, ms > 5_000 {
-            let fraction = Double(player.position)
+            let fraction = Double(p.position)
             if fraction.isFinite, fraction > 0.02 {
                 let total = ms / fraction / 1000
                 if total.isFinite, total > 5, total < 86_400 { duration = total }
@@ -377,7 +454,7 @@ final class VLCEngine: NSObject, ObservableObject, VLCMediaPlayerDelegate {
                 failure = nil
             }
             applyTracksOnce()
-        } else if player.state == .error, !started {
+        } else if p.state == .error, !started {
             failure = "libVLC n'a pas pu ouvrir ce flux."
             isBuffering = false
         }
@@ -391,17 +468,29 @@ final class VLCEngine: NSObject, ObservableObject, VLCMediaPlayerDelegate {
         if let t = ticker { RunLoop.main.add(t, forMode: .common) }
     }
 
-    /// Si aucune image n'arrive dans les 12 s, message clair.
-    private func startWatchdog() {
+    /// Si la chaîne demandée n'a toujours pas d'image au bout de 12 s, message
+    /// clair (sur la chaîne affichée, ou sur la nouvelle en attente).
+    private func armerChienDeGarde(_ cible: Int) {
         watchdog?.invalidate()
+        let token = UUID()
+        veilleToken = token
         watchdog = Timer.scheduledTimer(withTimeInterval: 12, repeats: false) { [weak self] _ in
-            guard let self else { return }
+            guard let self, self.veilleToken == token else { return }
+            let p = self.joueurs[cible]
+            if self.enAttente == cible {
+                if p.isPlaying {
+                    self.basculer(sur: cible)
+                } else {
+                    self.echecBascule(cible)
+                }
+                return
+            }
             self.refreshFromPlayer()
-            if !self.started, !self.player.isPlaying, self.failure == nil {
+            if !self.started, !p.isPlaying, self.failure == nil {
                 self.isBuffering = false
                 self.failure = "Impossible de lire ce flux."
             }
-            if !self.started, self.player.isPlaying {
+            if !self.started, p.isPlaying {
                 self.started = true
                 self.isBuffering = false
                 self.failure = nil
@@ -414,10 +503,17 @@ final class VLCEngine: NSObject, ObservableObject, VLCMediaPlayerDelegate {
     // MARK: VLCMediaPlayerDelegate
 
     func mediaPlayerStateChanged(_ aNotification: Notification) {
+        let objet = aNotification.object as? VLCMediaPlayer
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
-            switch self.player.state {
+            let idx = self.joueurs.firstIndex { $0 === objet } ?? self.affiche
+            let p = self.joueurs[idx]
+            let estAffiche = idx == self.affiche
+            let estAttente = self.enAttente == idx
+            switch p.state {
             case .playing:
+                if estAttente { self.basculer(sur: idx); return }
+                guard estAffiche else { return }
                 self.isPlaying = true
                 self.isBuffering = false
                 if !self.started {
@@ -428,21 +524,27 @@ final class VLCEngine: NSObject, ObservableObject, VLCMediaPlayerDelegate {
                 self.activateAudioSession()
                 self.applyTracksOnce()
             case .paused:
-                self.isPlaying = false
+                if estAffiche { self.isPlaying = false }
             case .opening, .buffering:
-                if !self.started { self.isBuffering = true }
+                if estAffiche, !self.started { self.isBuffering = true }
             case .ended:
-                self.isPlaying = false
-                self.isBuffering = false
+                if estAffiche {
+                    self.isPlaying = false
+                    self.isBuffering = false
+                }
             case .error:
+                if estAttente { self.echecBascule(idx); return }
+                guard estAffiche else { return }
                 self.isPlaying = false
                 self.isBuffering = false
                 if !self.started {
                     self.failure = "libVLC n'a pas pu ouvrir ce flux."
                 }
             case .stopped:
-                self.isPlaying = false
-                self.isBuffering = false
+                if estAffiche {
+                    self.isPlaying = false
+                    self.isBuffering = false
+                }
             default:
                 break
             }
@@ -460,11 +562,12 @@ final class VLCEngine: NSObject, ObservableObject {
     @Published var audioTrackName: String = ""
     @Published var subtitleName: String = "AUCUN"
     @Published var subtitleCount: Int = 0
+    var affiche: Int = 0
     var isPlaying = false
     var position: Double = 0
     var duration: Double = 0
 
-    func attach(_ view: UIView) {}
+    func attacher(_ vues: [UIView]) {}
     func reactivateAudio() {}
     func open(url: String, headers: [String: String], live: Bool, settings: AppSettings = AppSettings()) {
         failure = "Lecteur libVLC indisponible dans cette compilation."
@@ -481,18 +584,49 @@ final class VLCEngine: NSObject, ObservableObject {
 
 #endif
 
-/// Surface vidéo dessinée par libVLC.
-struct VLCSurface: UIViewRepresentable {
-    let engine: VLCEngine
+/// Surface vidéo à deux couches : libVLC dessine la chaîne en cours sur le
+/// lecteur affiché, l'autre lecteur prépare la suivante dans la couche cachée.
+final class SurfaceVLC: UIView {
+    private let couches: [UIView] = [UIView(), UIView()]
+    var indexAffiche: Int = 0 { didSet { maj() } }
 
-    func makeUIView(context: Context) -> UIView {
-        let view = UIView()
-        view.backgroundColor = .black
-        engine.attach(view)
-        return view
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .black
+        for c in couches {
+            c.backgroundColor = .black
+            addSubview(c)
+        }
+        maj()
     }
 
-    func updateUIView(_ uiView: UIView, context: Context) {
-        engine.attach(uiView)
+    required init?(coder: NSCoder) { fatalError("init(coder:) non supporte") }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        for c in couches { c.frame = bounds }
+    }
+
+    func vue(_ i: Int) -> UIView { couches[i] }
+
+    private func maj() {
+        for (i, c) in couches.enumerated() { c.isHidden = (i != indexAffiche) }
+    }
+}
+
+/// Surface vidéo dessinée par libVLC.
+struct VLCSurface: UIViewRepresentable {
+    @ObservedObject var engine: VLCEngine
+
+    func makeUIView(context: Context) -> SurfaceVLC {
+        let surface = SurfaceVLC()
+        engine.attacher([surface.vue(0), surface.vue(1)])
+        surface.indexAffiche = engine.affiche
+        return surface
+    }
+
+    func updateUIView(_ surface: SurfaceVLC, context: Context) {
+        engine.attacher([surface.vue(0), surface.vue(1)])
+        surface.indexAffiche = engine.affiche
     }
 }
