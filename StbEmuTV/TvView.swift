@@ -16,7 +16,11 @@ struct TvView: View {
     @FocusState private var focus: TVFocus?
 
     enum Mode { case cats, channels }
-    enum TVFocus: Hashable { case tool(Int); case cat(Int); case chan(Int) }
+    enum TVFocus: Hashable {
+        case tool(Int)
+        case cat(Int)
+        case chan(Int)
+    }
 
     init(catId: String, title: String) {
         _catId = State(initialValue: catId)

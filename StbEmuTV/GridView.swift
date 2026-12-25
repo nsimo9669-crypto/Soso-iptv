@@ -15,7 +15,10 @@ struct GridView: View {
     @FocusState private var focus: GridFocus?
 
     enum ViewMode { case grid, list }
-    enum GridFocus: Hashable { case tool(Int); poster(Int) }
+    enum GridFocus: Hashable {
+        case tool(Int)
+        case poster(Int)
+    }
 
     private var items: [CatalogItem] { app.gridItems }
 
