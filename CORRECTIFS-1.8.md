@@ -1,0 +1,61 @@
+# Correctifs et ajouts — StbEmuTV 1.8 (build 13)
+
+## Correctif 1.8
+- Compilation : l'expression de l'écran « épisode suivant » (barre de décompte mélangeant Int, Double et
+  CGFloat dans une vue) dépassait la limite du vérificateur de types Swift (« unable to type-check this
+  expression in reasonable time »). Les calculs sont maintenant sortis de la vue, en constantes typées.
+
+## Nouveautés 1.7
+
+### Enchaînement automatique des épisodes
+- À la fin d'un épisode, l'épisode suivant est proposé avec un décompte de 10 s
+  (barre dorée, titre S2 E5). **OK** lance tout de suite, **Échap** annule et reste sur l'écran de fin.
+- Le suivi de fin est fiable sur les deux moteurs : AVPlayer (notification de fin) et libVLC (état « ended »).
+- La série continue dans le même lecteur (pas de retour à la liste), et la position de l'épisode terminé
+  est effacée pour qu'il reparte du début la prochaine fois.
+
+### « Continuer à regarder »
+- Les films et épisodes commencés (jusqu'à 3) apparaissent **en tête de la liste VOD et SERIES** de l'accueil :
+  « ▶ Stranger Things  S2 E4   reste 38:12 ».
+- **OK** relance directement à la position enregistrée (sans redemander « reprendre ou début »).
+- Appui long (MENU) sur la ligne : **Reprendre** ou **Retirer de la liste**.
+- La liste garde jusqu'à 8 entrées (titre, affiche, saison/épisode, position, durée) et survit au redémarrage.
+
+### Direct : chaîne précédente
+- Le menu du lecteur (▲ puis OK) propose **CHAÎNE PRÉCÉDENTE** avec le nom de la chaîne regardée juste avant ;
+  OK permet l'aller-retour rapide entre deux chaînes.
+- Le bandeau EPG (programme en cours, progression, heure de fin, programme suivant) s'affiche toujours
+  à l'ouverture du bandeau d'infos sur une chaîne.
+
+### Recherche globale
+- Nouvel écran **RECHERCHE GLOBALE** (accessible depuis le menu de gauche ET une ligne en tête de chaque onglet
+  LIVE / VOD / SERIES) : un seul champ cherche à la fois les **chaînes TV, les films et les séries**.
+- Résultats groupés par section avec compteur ; OK sur une chaîne lance la lecture, OK sur un film le lit,
+  OK sur une série ouvre ses épisodes. Recherche portail côté Stalker (3 pages) et locale sinon.
+
+### Affichage des épisodes comme les séries
+- Les épisodes s'affichent maintenant par défaut en **grille de cartes** (4 colonnes, 3 rangées visibles,
+  affiche de la série en fond, badge **S2 E4**, titre, durée, barre de reprise dorée) — comme la grille des séries.
+- Bascule **grille / liste** par appui long (MENU) ; en liste on garde l'en-tête de saison et les lignes « S2 E4 ».
+- En grille : ◀ ▶ déplacent d'un épisode, ▲ ▼ d'une rangée (accéléré si on maintient).
+- Menu long : AFFICHER EN LISTE / EN GRILLE, SAISON PRÉCÉDENTE, SAISON SUIVANTE.
+- Le pied de page indique la position (12 / 48), la saison et l'épisode courants.
+
+## Déjà livré en 1.6 (rappel)
+- Compilation : erreur `EpisodesView` (`$0.number` sur un tuple) corrigée.
+- VOD reprise : curseur visible entre les deux boutons (blanc liseré doré, ◀ ▶ puis OK).
+- Séries : fin de la « vadrouille » de la sélection.
+- Veille Apple TV : bloquée par une boucle vidéo muette (`Veille.swift` + `veille.mp4`).
+- Reprise visible : barres de progression sur les affiches, la fiche VOD et les épisodes ;
+  effacement automatique à la fin d'un film.
+
+## Fichiers modifiés / ajoutés en 1.7
+- `StbEmuTV/Models.swift` (EpisodeRef, Reprise, contexte série dans PlayItem)
+- `StbEmuTV/AppModel.swift` (reprises, noteLecture, reprendre, recherche globale, rows accueil)
+- `StbEmuTV/PlayerView.swift` (enchaînement auto, chaîne précédente, reprise directe, lecture suivie)
+- `StbEmuTV/EpisodesView.swift` (grille + liste, menu long, appel avec saison/numéro)
+- `StbEmuTV/GlobalSearchView.swift` (nouveau)
+- `StbEmuTV/HomeView.swift` (lignes Continuer à regarder, Recherche globale, menu long)
+- `StbEmuTV/Lecteur.swift`, `StbEmuTV/VLCEngine.swift` (état fin de lecture)
+- `StbEmuTV/Veille.swift`, `StbEmuTV/Resources/veille.mp4` (1.6)
+- `project.yml` (version 1.7, build 12)

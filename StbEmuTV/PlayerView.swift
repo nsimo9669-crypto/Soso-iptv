@@ -1043,21 +1043,29 @@ struct PlayerView: View {
     }
 
     private func nextEpisodePrompt(_ suite: EpisodeRef) -> some View {
-        VStack(spacing: 16) {
+        // Calculs sortis de la vue : le vérificateur de types SwiftUI ne sait
+        // pas inférer un mélange Int/Double/CGFloat à l'intérieur d'une vue.
+        let total: Double = Double(max(1, compterAvantSuite))
+        let restant: Double = Double(max(0, nextCountdown))
+        let part: Double = 1.0 - (restant / total)
+        let largeurBarre: CGFloat = max(8, 520 * CGFloat(part))
+        let titreSuite: String = "S\(suite.season) E\(suite.number)  ·  \(suite.episode.title)"
+        let texteDelai: String = "Lecture dans \(nextCountdown) s"
+
+        return VStack(spacing: 16) {
             Text("ÉPISODE SUIVANT")
                 .font(.system(size: 20, weight: .heavy))
                 .foregroundColor(Color(hex: 0x7CE0FF))
-            Text("S\(suite.season) E\(suite.number)  ·  \(suite.episode.title)")
+            Text(titreSuite)
                 .font(.system(size: 30, weight: .bold))
                 .foregroundColor(.white)
                 .lineLimit(2)
                 .multilineTextAlignment(.center)
             ZStack(alignment: .leading) {
                 Capsule().fill(Color.white.opacity(0.22)).frame(width: 520, height: 10)
-                Capsule().fill(Color(hex: 0xFFD700))
-                    .frame(width: max(8, 520 * CGFloat(1 - Double(nextCountdown) / Double(max(1, compterAvantSuite)))), height: 10)
+                Capsule().fill(Color(hex: 0xFFD700)).frame(width: largeurBarre, height: 10)
             }
-            Text("Lecture dans \(nextCountdown) s")
+            Text(texteDelai)
                 .font(.system(size: 22, weight: .semibold))
                 .foregroundColor(.white.opacity(0.85))
                 .monospacedDigit()

@@ -328,7 +328,7 @@ struct EpisodesView: View {
                     ZStack(alignment: .leading) {
                         Capsule().fill(Color.white.opacity(0.25))
                         Capsule().fill(selected ? Color(hex: 0x1E63E8) : Color(hex: 0x38BDF8))
-                            .frame(width: max(4, geo.size.width * ratio))
+                            .frame(width: max(4, geo.size.width * CGFloat(ratio)))
                     }
                 }
                 .frame(height: 5)
