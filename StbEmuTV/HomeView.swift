@@ -27,6 +27,12 @@ struct HomeView: View {
                     .foregroundColor(Color(hex: 0xCFE2FF))
                     .offset(x: 615, y: 1080 - 110)
             }
+            if app.favFilterActive {
+                Text("FAVORITE : FILTRE ACTIF — Rouvrir le menu (Retour) puis OK sur FAVORITE pour l'enlever")
+                    .font(.system(size: 21, weight: .bold))
+                    .foregroundColor(Color(hex: 0xFFD15C))
+                    .offset(x: 615, y: 1080 - 110)
+            }
             tabBar
             if sidebar { sidebarPanel }
         }

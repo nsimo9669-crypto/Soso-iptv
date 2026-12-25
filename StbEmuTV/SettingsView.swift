@@ -31,6 +31,8 @@ struct SettingsView: View {
             Line(id: "h4", header: true, title: "GÉNÉRAL", value: ""),
             Line(id: "reg_adult", header: false, title: "Filtre anti-adult", value: app.settings.adultLabel),
             Line(id: "reg_pays", header: false, title: "Filtre de bouquets (pays)", value: app.settings.countryLabel),
+            Line(id: "reg_diag", header: false, title: "Bouquets affichés / chargés", value: app.diagnosticBouquets),
+            Line(id: "reafficher", header: false, title: "Réafficher toutes les catégories", value: ""),
             Line(id: "reg_clock", header: false, title: "Horloge à l'écran", value: app.settings.clockLabel),
             Line(id: "apropos", header: false, title: "À propos", value: ""),
             Line(id: "reset", header: false, title: "Réinitialiser les réglages", value: "")
@@ -130,6 +132,7 @@ struct SettingsView: View {
         let l = all[sel]
         switch l.id {
         case "apropos": app.go(.info(view: "apropos"))
+        case "reafficher": app.toutReafficher()
         case "reset": app.resetSettings()
         default: app.cycleSetting(l.id)
         }

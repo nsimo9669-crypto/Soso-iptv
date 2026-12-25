@@ -925,7 +925,10 @@ final class AppModel: ObservableObject {
            let map = try? JSONDecoder().decode([String: [String]].self, from: data) {
             catOrder = map
         }
-        favFilterActive = d.bool(forKey: "fav.filter")
+        // Le filtre « favoris uniquement » n'est plus conservé au redémarrage
+        // (un appui accidentel sur FAVORITE vidait l'accueil).
+        favFilterActive = false
+        d.removeObject(forKey: "fav.filter")
     }
 
     private func saveCatPrefs() {
@@ -992,24 +995,77 @@ final class AppModel: ObservableObject {
         "عراق", "عراقي", "فلسطين", "فلسطيني", "فلسطينيه"
     ]
 
+    /// Pays, zones et ligues étrangères reconnus (latin) : écartés par le
+    /// filtre « France + monde arabe ».
+    private static let paysEtrangers: Set<String> = [
+        "bulgarie", "bulgaria", "bulgare", "philippines", "philippine", "filipino", "pinoys", "pinoy",
+        "malaisie", "malaysia", "malay", "colombie", "colombia", "colombian", "latin", "latino", "latina",
+        "latinoamerica", "amerique", "america", "usa", "canada", "mexique", "mexico",
+        "bresil", "brazil", "argentine", "argentina", "chili", "chile", "perou", "peru", "venezuela",
+        "equateur", "bolivie", "uruguay", "paraguay", "cuba", "caraibes", "caraibe", "caribbean",
+        "espagne", "spain", "espana", "italie", "italy", "italia", "allemagne", "germany", "deutsch",
+        "autriche", "austria", "suisse", "switzerland", "belgique", "belgium", "belgie",
+        "paysbas", "netherlands", "holland", "hollande", "angleterre", "england", "royaumeuni",
+        "uk", "gb", "britain", "british", "irlande", "ireland", "portugal", "grece", "greece",
+        "turquie", "turkey", "turk", "russie", "russia", "ukraine", "pologne", "poland",
+        "roumanie", "romania", "hongrie", "hungary", "serbie", "serbia", "croatie", "croatia",
+        "slovenie", "slovaquie", "bosnie", "macedoine", "albanie", "albania", "kosovo", "moldavie",
+        "bielorussie", "estonie", "lettonie", "lituanie", "suede", "sweden", "norvege", "norway",
+        "danemark", "denmark", "finlande", "finland", "islande", "iceland", "baltique", "baltics",
+        "balkans", "balkan", "exyu", "exyou", "nordic", "scandinavie", "europe", "europa",
+        "asie", "asia", "asiatique", "afrique", "africa", "africain", "australie", "australia",
+        "nouvellezelande", "newzealand", "chine", "china", "chinois", "japon", "japan", "coree",
+        "korea", "inde", "india", "indien", "pakistan", "bangladesh", "srilanka", "nepal",
+        "afghanistan", "indonesie", "indonesia", "thailande", "thailand", "vietnam", "vietnamese",
+        "birmanie", "myanmar", "cambodge", "laos", "singapour", "singapore", "hongkong", "taiwan",
+        "mongolie", "kazakhstan", "ouzbekistan", "azerbaidjan", "georgie", "armenie", "israel",
+        "iran", "nigeria", "ghana", "kenya", "ethiopie", "ethiopia", "tanzanie", "senegal",
+        "cameroun", "cameroon", "cotedivoire", "guinee", "guinea", "burkina", "benin", "togo",
+        "niger", "tchad", "chad", "congo", "gabon", "madagascar", "rwanda", "ouganda", "uganda",
+        "zimbabwe", "zambie", "zambia", "mozambique", "angola", "namibie", "botswana", "malawi",
+        "mali", "international", "internationale",
+        // Ligues et compétitions étrangères courantes
+        "ppv", "laliga", "premier", "premiership", "championship", "epl", "bundesliga",
+        "eredivisie", "nfl", "nba", "mlb", "nhl", "ufc", "wwe", "gaa", "gaahq"
+    ]
+
+    /// Pays étrangers en arabe (formes normalisées).
+    private static let paysEtrangersArabes: Set<String> = [
+        "بلغاريا", "الفلبين", "ماليزيا", "كولومبيا", "اللاتينيه", "لاتينيه", "لاتيني", "اللاتيني",
+        "اسبانيا", "ايطاليا", "المانيا", "بريطانيا", "انجلترا", "امريكا", "كندا", "المكسيك",
+        "البرازيل", "الارجنتين", "تشيلي", "بيرو", "فنزويلا", "البرتغال", "بولندا", "اوكرانيا",
+        "روسيا", "تركيا", "اليونان", "رومانيا", "البانيا", "النمسا", "بلجيكا", "هولندا", "السويد",
+        "النرويج", "الدنمارك", "فنلندا", "سويسرا", "المجر", "التشيك", "سلوفاكيا", "سلوفينيا",
+        "كرواتيا", "صربيا", "البوسنه", "مقدونيا", "قبرص", "الهند", "باكستان", "بنغلاديش",
+        "اندونيسيا", "تايلاند", "فيتنام", "الصين", "اليابان", "كوريا", "استراليا", "نيوزيلندا",
+        "نيجيريا", "غانا", "كينيا", "افريقيا", "اسيا", "اوروبا", "اوربا", "اسرائيل", "ايران"
+    ]
+
     /// Vrai si le bouquet doit rester affiché selon le filtre « pays »
     /// (France + monde arabe). Toujours vrai quand le filtre est sur TOUS.
-    /// Liste blanche : un bouquet est gardé s'il nomme la France (FR,
-    /// FRANCE…) ou le monde arabe (AR, ARAB, pays arabes, en latin ou en
-    /// arabe) ; tout le reste est écarté (Bulgarie, Philippines, PPV…).
+    /// Non destructif : France/monde arabe toujours gardés ; seuls les pays,
+    /// zones et ligues étrangères reconnus sont écartés ; un nom inconnu ou
+    /// thématique (Documentaire, Information, Sport, Cinéma…) reste affiché.
     func paysAutorise(_ titre: String) -> Bool {
         guard settings.countryFilter != "all" else { return true }
         let jetons = AppModel.jetonsTitre(titre)
+        // 1) France / monde arabe nommé explicitement (latin ou arabe).
         if !jetons.isDisjoint(with: AppModel.paysAutorises) { return true }
         if !jetons.isDisjoint(with: AppModel.paysArabes) { return true }
-        // Noms collés (ex. « FRANCEONAIR », « ARABICFHD ») : recherche par
-        // sous-chaîne sur quelques mots clés sûrs.
         let t = AppModel.normaliserTitre(titre)
         for w in ["france", "francais", "francophone", "arabe", "arabic", "maroc", "algerie",
                   "tunisie", "egypte", "saoudi", "saoudite", "emirat", "liban", "syrie", "palestin"] {
             if t.contains(w) { return true }
         }
-        return false
+        // 2) Pays / zone / ligue étrangère reconnue → écarté.
+        if !jetons.isDisjoint(with: AppModel.paysEtrangers) { return false }
+        if !jetons.isDisjoint(with: AppModel.paysEtrangersArabes) { return false }
+        for w in ["bulgaria", "philippines", "malaysia", "colombia", "latino", "laliga",
+                  "premierleague", "championship", "bundesliga", "eredivisie"] {
+            if t.contains(w) { return false }
+        }
+        // 3) Nom inconnu ou thématique → gardé.
+        return true
     }
 
     // MARK: - Cache des catégories filtrées (évite de recalculer à chaque rendu)
@@ -1041,7 +1097,10 @@ final class AppModel: ObservableObject {
     func allCatGenres(_ section: String) -> [Genre] {
         if let cached = memoAllCatGenres[section] { return cached }
         let key = section == "tv" ? "live" : section
-        var list = visibleGenres(genresFor(section)).filter { paysAutorise($0.title) }
+        let brut = visibleGenres(genresFor(section))
+        var list = brut.filter { paysAutorise($0.title) }
+        // Garde-fou : le filtre pays ne peut jamais vider la liste.
+        if list.isEmpty && !brut.isEmpty { list = brut }
         if let ordre = catOrder[key], !ordre.isEmpty {
             var rang: [String: Int] = [:]
             for (i, id) in ordre.enumerated() { rang[id] = i }
@@ -1062,8 +1121,14 @@ final class AppModel: ObservableObject {
     func visibleCatGenres(_ section: String) -> [Genre] {
         if let cached = memoVisibleCatGenres[section] { return cached }
         let key = section == "tv" ? "live" : section
-        var list = allCatGenres(section).filter { !catHidden.contains(key + ":" + $0.id) }
-        if favFilterActive { list = list.filter { isFavCat(section, $0.id) } }
+        let base = allCatGenres(section)
+        var list = base.filter { !catHidden.contains(key + ":" + $0.id) }
+        // Garde-fou : des catégories supprimées ne peuvent pas tout masquer.
+        if list.isEmpty && !base.isEmpty { list = base }
+        if favFilterActive {
+            let favs = list.filter { isFavCat(section, $0.id) }
+            if !favs.isEmpty { list = favs }
+        }
         memoVisibleCatGenres[section] = list
         return list
     }
@@ -1084,8 +1149,16 @@ final class AppModel: ObservableObject {
     @Published var favFilterActive: Bool = false
 
     func toggleFavFilter() {
+        if !favFilterActive {
+            // On n'active que s'il existe au moins une catégorie favorite.
+            var aUnFavori = false
+            for sec in ["live", "vod", "series"] {
+                let base = allCatGenres(sec)
+                if base.contains(where: { isFavCat(sec, $0.id) }) { aUnFavori = true; break }
+            }
+            guard aUnFavori else { return }
+        }
         favFilterActive.toggle()
-        UserDefaults.standard.set(favFilterActive, forKey: "fav.filter")
         invalidateBouquetCaches()
     }
 
@@ -1111,6 +1184,24 @@ final class AppModel: ObservableObject {
         catHidden.removeAll()
         catOrder.removeAll()
         saveCatPrefs()
+    }
+
+    /// Remet tous les filtres de catégories à zéro : catégories supprimées,
+    /// ordre imposé, filtre favoris et filtre pays (TOUS).
+    func toutReafficher() {
+        catHidden.removeAll()
+        catOrder.removeAll()
+        saveCatPrefs()
+        favFilterActive = false
+        settings.countryFilter = "all"
+        saveSettings()
+    }
+
+    /// Compteur affiché dans RÉGLAGES : catégories visibles / chargées.
+    var diagnosticBouquets: String {
+        let visibles = visibleCatGenres("live").count
+        let total = genresFor("live").count
+        return "\(visibles) / \(total)"
     }
 
     func isFav(_ section: String, _ id: String) -> Bool {
