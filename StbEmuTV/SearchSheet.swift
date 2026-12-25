@@ -26,7 +26,7 @@ struct SearchSheet: View {
                 }
 
             ScrollView(.vertical) {
-                VStack(spacing: 12) {
+                LazyVStack(spacing: 12) {
                     ForEach(app.searchResults) { it in
                         Button {
                             onPick(it)

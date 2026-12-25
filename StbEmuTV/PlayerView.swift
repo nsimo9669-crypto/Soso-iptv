@@ -26,7 +26,7 @@ struct PlayerView: View {
 
                 // Bouton plein écran : reçoit OK et toutes les flèches
                 Button {
-                    toggleMenu()
+                    engine.toggle()
                 } label: {
                     Color.clear
                         .contentShape(Rectangle())
@@ -111,12 +111,12 @@ struct PlayerView: View {
 
     private var menuHint: String {
         if channels.count > 1 {
-            return "◀ ▶ Changer de chaîne · OK Fermer le menu · Échap Quitter"
+            return "◀ ▶ Changer de chaîne · ▲ Fermer le menu · OK Pause · Échap Quitter"
         }
         if item.isLive {
-            return "OK Fermer le menu · Échap Quitter"
+            return "▲ Fermer le menu · OK Pause · Échap Quitter"
         }
-        return "◀ ▶ Avance / Recul 10 s · OK Fermer le menu · Échap Quitter"
+        return "◀ ▶ Avance / Recul 10 s · ▲ Fermer le menu · OK Pause · Échap Quitter"
     }
 
     private var menuOverlay: some View {
@@ -302,9 +302,12 @@ struct PlayerView: View {
                 engine.seek(by: 10)
             }
         case .up:
-            if channels.count > 1 { zap(-1) }
+            toggleMenu()
         case .down:
-            if channels.count > 1 { zap(1) }
+            if showOsd {
+                osdTask?.cancel()
+                showOsd = false
+            }
         default:
             break
         }

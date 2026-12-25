@@ -768,12 +768,12 @@ final class AppModel: ObservableObject {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         if q.isEmpty { searchResults = []; return }
         if section == "tv" || section == "live" {
-            let res = channels.filter { $0.name.lowercased().contains(q) }.prefix(200)
+            let res = channels.filter { $0.name.lowercased().contains(q) }.prefix(80)
             searchResults = res.map { CatalogItem(id: $0.id, name: $0.name, cmd: $0.cmd) }
             return
         }
         let all = section == "vod" ? vodAll : seriesAll
-        searchResults = Array(all.filter { $0.name.lowercased().contains(q) }.prefix(300))
+        searchResults = Array(all.filter { $0.name.lowercased().contains(q) }.prefix(80))
     }
 
     // MARK: - Lecture

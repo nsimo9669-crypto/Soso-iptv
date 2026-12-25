@@ -139,8 +139,12 @@ struct TvView: View {
         if key == previewKey { return }
         previewKey = key
         previewTask?.cancel()
-        previewEngine.stop()
-        guard let c = ch, app.connected, app.player == nil else { return }
+        guard let c = ch, app.connected, app.player == nil else {
+            previewEngine.stop()
+            return
+        }
+        // On ne coupe pas l'aperçu ici : il continue jusqu'à ce que le nouveau
+        // flux soit prêt à s'ouvrir (un seul arrêt au lieu d'un par déplacement).
         let wanted = key
         let payload = CatalogItem(id: c.id, name: c.name, cmd: c.cmd)
         // Petit délai : un défilement rapide des chaînes ne lance qu'une seule
@@ -152,7 +156,10 @@ struct TvView: View {
             if Task.isCancelled { return }
             DispatchQueue.main.async {
                 guard self.previewKey == wanted, self.app.player == nil else { return }
-                guard let s = stream else { return }
+                guard let s = stream else {
+                    self.previewEngine.stop()
+                    return
+                }
                 self.previewEngine.open(url: s.url, headers: s.headers, live: true)
             }
         }

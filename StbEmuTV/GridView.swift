@@ -13,6 +13,7 @@ struct GridView: View {
     @State private var favOnly: Bool = false
     @State private var sortMode: Int = 0
     @State private var showSearch = false
+    @State private var detailItem: CatalogItem? = nil
     @FocusState private var focused: Bool
 
     enum ViewMode { case grid, list }
@@ -63,7 +64,7 @@ struct GridView: View {
                 showSearch = false
                 if let i = items.firstIndex(where: { $0.id == item.id }) {
                     sel = i
-                    app.selectItem(item)
+                    detailItem = item
                 }
             }
         }
@@ -82,15 +83,14 @@ struct GridView: View {
 
     private func clampSelection() {
         let count = items.count
-        if count == 0 { sel = 0 } else { sel = min(max(0, sel), count - 1) }
-        app.selectItem(items.isEmpty ? CatalogItem(id: "", name: "") : items[sel])
+        if count == 0 { sel = 0; detailItem = nil } else { sel = min(max(0, sel), count - 1); detailItem = items[sel] }
     }
 
     private func selectIndex(_ newIndex: Int) {
         let count = items.count
-        guard count > 0 else { sel = 0; return }
+        guard count > 0 else { sel = 0; detailItem = nil; return }
         sel = min(max(0, newIndex), count - 1)
-        app.selectItem(items[sel])
+        detailItem = items[sel]
     }
 
     private var headerTitle: String {
@@ -102,7 +102,7 @@ struct GridView: View {
     }
 
     private var detailBackground: some View {
-        let d = app.detail ?? items.first
+        let d = detailItem ?? items.first
         let c = paletteColors(d?.name ?? "StbEmuTV")
         return LinearGradient(colors: [c[0].opacity(0.0), c[1].opacity(0.82), c[2].opacity(0.9)],
                               startPoint: .leading, endPoint: .trailing)
@@ -226,7 +226,7 @@ struct GridView: View {
     }
 
     private var detailPanel: some View {
-        let d = app.detail ?? items.first
+        let d = detailItem ?? items.first
         return VStack(alignment: .leading, spacing: 15) {
             if let d = d {
                 Text(d.name + (d.year != nil ? " (\(String(d.year ?? 0)))" : ""))
