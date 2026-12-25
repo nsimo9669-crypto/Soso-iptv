@@ -171,6 +171,14 @@ final class AppModel: ObservableObject {
            let s = try? JSONDecoder().decode(AppSettings.self, from: data) {
             settings = s
         }
+        // Passage au filtre « France + monde arabe » activé par défaut
+        // (une seule fois : Nassim peut ensuite remettre TOUS dans Réglages).
+        let d = UserDefaults.standard
+        if !d.bool(forKey: "app.paysFiltreV2") {
+            settings.countryFilter = "fr_ar"
+            d.set(true, forKey: "app.paysFiltreV2")
+            saveSettings()
+        }
     }
 
     func saveSettings() {
@@ -919,34 +927,111 @@ final class AppModel: ObservableObject {
         if let data = try? JSONEncoder().encode(catOrder) { d.set(data, forKey: "cats.order") }
     }
 
-    /// Vrai si le bouquet doit rester affiché selon le filtre « pays »
-    /// (France + monde arabe). Toujours vrai quand le filtre est sur TOUS.
-    func paysAutorise(_ titre: String) -> Bool {
-        guard settings.countryFilter != "all" else { return true }
-        let brut = titre.lowercased()
-        // Un titre écrit en arabe passe toujours (world arabe).
-        if brut.unicodeScalars.contains(where: { $0.value >= 0x0600 && $0.value <= 0x06FF }) { return true }
-        let t = brut.folding(options: [.diacriticInsensitive], locale: Locale(identifier: "fr_FR"))
+    /// Normalise un titre de bouquet pour la comparaison : minuscules, sans
+    /// accents, sans diacritiques arabes ni tatweel.
+    private func normaliserTitre(_ titre: String) -> String {
+        var t = titre.lowercased().folding(options: [.diacriticInsensitive], locale: Locale(identifier: "fr_FR"))
+        for c in ["\u{0640}", "\u{064B}", "\u{064C}", "\u{064D}", "\u{064E}", "\u{064F}", "\u{0650}", "\u{0651}", "\u{0652}", "\u{0670}"] {
+            t = t.replacingOccurrences(of: c, with: "")
+        }
+        // Lettres arabes normalisées (أ إ آ → ا, ى → ي, ة → ه)
+        for (a, b) in [("أ", "ا"), ("إ", "ا"), ("آ", "ا"), ("ى", "ي"), ("ئ", "ي"), ("ؤ", "و"), ("ة", "ه")] {
+            t = t.replacingOccurrences(of: a, with: b)
+        }
+        return t
+    }
+
+    private func contientMot(_ t: String, _ mots: Set<String>) -> Bool {
         let tokens = t.components(separatedBy: CharacterSet.alphanumerics.inverted).filter { !$0.isEmpty }
-        let mots: Set<String> = [
-            // France
-            "france", "francais", "francaise", "french", "fr", "francophone",
-            // Monde arabe : mots-clés + pays
-            "arabe", "arabes", "arab", "arabs", "arabic", "arabia", "arabian", "arabi",
-            "maghreb", "maghrebin", "maroc", "marocain", "marocaine", "morocco",
-            "algerie", "algerien", "algerienne", "algeria", "tunisie", "tunisien", "tunisienne", "tunisia",
-            "libye", "libya", "egypte", "egyptien", "egyptienne", "egypt", "soudan", "sudan",
-            "saoudi", "saoudite", "saudi", "emirats", "emirates", "uae", "dubai", "abudhabi",
-            "qatar", "koweit", "kuwait", "bahrein", "bahrain", "oman", "yemen", "jordanie", "jordan",
-            "liban", "lebanon", "syrie", "syria", "irak", "iraq", "palestine", "palestinien",
-            "mena", "beur", "beur", "cham"
-        ]
         if tokens.contains(where: { mots.contains($0) }) { return true }
-        // Mots collés dans le titre (ex. « ARABICFHD », « FRANCEONAIR »)
         for w in mots where w.count >= 4 {
             if t.contains(w) { return true }
         }
         return false
+    }
+
+    /// Vrai si le bouquet doit rester affiché selon le filtre « pays »
+    /// (France + monde arabe). Toujours vrai quand le filtre est sur TOUS.
+    /// Un bouquet thématique sans pays (Information, Documentaire, Sport…)
+    /// reste gardé ; tout pays hors France / monde arabe est écarté, même si
+    /// son titre contient aussi une traduction en arabe.
+    func paysAutorise(_ titre: String) -> Bool {
+        guard settings.countryFilter != "all" else { return true }
+        let t = normaliserTitre(titre)
+
+        // 1) France / francophonie ou monde arabe nommé explicitement.
+        let autorises: Set<String> = [
+            // France
+            "france", "francais", "francaise", "french", "fr", "francophone", "francophonie",
+            // Monde arabe (latin)
+            "arabe", "arabes", "arab", "arabs", "arabic", "arabia", "arabian", "arabi", "arabie",
+            "maghreb", "maghrebin", "maghrebine",
+            "maroc", "marocain", "marocaine", "morocco",
+            "algerie", "algerien", "algerienne", "algeria",
+            "tunisie", "tunisien", "tunisienne", "tunisia",
+            "libye", "libya", "egypte", "egyptien", "egyptienne", "egypt", "soudan", "sudan",
+            "mauritanie", "mauritania", "somalie", "somalia", "djibouti", "comores", "comoros",
+            "saoudi", "saoudite", "saudi", "emirats", "emirates", "uae", "dubai", "dubai", "abudhabi",
+            "qatar", "koweit", "kuwait", "bahrein", "bahrain", "oman", "yemen", "jordanie", "jordan",
+            "liban", "lebanon", "syrie", "syria", "irak", "iraq", "palestine", "palestinien",
+            "mena", "beur", "cham"
+        ]
+        // Monde arabe (arabe normalisé : أ→ا, ة→ه, ى→ي)
+        let autorisesAr: Set<String> = [
+            "فرنسا", "فرنسي", "فرنسيه", "عرب", "عربي", "عربيه", "العربيه", "العرب", "الخليج", "خليجي",
+            "المغرب", "المغربي", "المغربيه", "الجزائر", "الجزائري", "الجزائريه",
+            "تونس", "التونسي", "التونسيه", "ليبيا", "الليبيه", "مصر", "المصري", "المصريه",
+            "السودان", "السوداني", "موريتانيا", "الصومال", "جيبوتي", "جزر القمر",
+            "السعوديه", "السعودي", "سعودي", "الامارات", "الاماراتيه", "دبي", "ابوظبي",
+            "قطر", "الكويت", "البحرين", "عمان", "اليمن", "اليمني", "الاردن", "الاردني",
+            "لبنان", "اللبناني", "سوريا", "السوري", "العراق", "العراقي", "فلسطين", "الفلسطينيه", "فلسطيني"
+        ]
+        if contientMot(t, autorises) || contientMot(t, autorisesAr) { return true }
+
+        // 2) Pays ou zone hors France / monde arabe → écarté.
+        let interdits: Set<String> = [
+            "bulgarie", "bulgaria", "bulgare", "philippines", "philippine", "filipino", "pinoys", "pinoy",
+            "malaisie", "malaysia", "malay", "colombie", "colombia", "colombian", "latin", "latino", "latina",
+            "latinoamerica", "amerique", "america", "amérique", "usa", "canada", "mexique", "mexico",
+            "bresil", "brazil", "argentine", "argentina", "chili", "chile", "perou", "peru", "venezuela",
+            "equateur", "bolivie", "uruguay", "paraguay", "cuba", "caraibes", "caraibe", "caribbean",
+            "espagne", "spain", "espana", "italie", "italy", "italia", "allemagne", "germany", "deutsch",
+            "autriche", "austria", "suisse", "switzerland", "belgique", "belgium", "belgie",
+            "paysbas", "netherlands", "holland", "hollande", "angleterre", "england", "royaumeuni",
+            "uk", "gbras", "britain", "british", "irlande", "ireland", "portugal", "grece", "greece",
+            "turquie", "turkey", "turk", "russie", "russia", "ukraine", "pologne", "poland",
+            "roumanie", "romania", "hongrie", "hungary", "serbie", "serbia", "croatie", "croatia",
+            "slovenie", "slovaquie", "bosnie", "macedoine", "albanie", "albania", "kosovo", "moldavie",
+            "bielorussie", "estonie", "lettonie", "lituanie", "suede", "sweden", "norvege", "norway",
+            "danemark", "denmark", "finlande", "finland", "islande", "iceland", "baltique", "baltics",
+            "balkans", "balkan", "exyou", "exyu", "nordic", "scandinavie", "europe", "europa",
+            "asie", "asia", "asiatique", "afrique", "africa", "africain", "australie", "australia",
+            "nouvellezelande", "newzealand", "chine", "china", "chinois", "japon", "japan", "coree",
+            "korea", "inde", "india", "indien", "pakistan", "bangladesh", "srilanka", "nepal",
+            "afghanistan", "indonesie", "indonesia", "thailande", "thailand", "vietnam", "vietnamese",
+            "birmanie", "myanmar", "cambodge", "laos", "singapour", "singapore", "hongkong", "taiwan",
+            "mongolie", "kazakhstan", "ouzbekistan", "azerbaidjan", "georgie", "armenie", "israel",
+            "iran", "nigeria", "ghana", "kenya", "ethiopie", "ethiopia", "tanzanie", "tanzania",
+            "senegal", "cameroun", "cameroon", "cotedivoire", "ivoire", "guinee", "guinea",
+            "burkina", "benin", "togo", "niger", "tchad", "chad", "congo", "gabon", "madagascar",
+            "rwanda", "ouganda", "uganda", "zimbabwe", "zambie", "zambia", "mozambique", "angola",
+            "namibie", "botswana", "malawi", "mali", "international", "internationale", "int"
+        ]
+        let interditsAr: Set<String> = [
+            "بلغاريا", "الفلبين", "ماليزيا", "كولومبيا", "اللاتينيه", "لاتينيه", "لاتيني", "اللاتيني",
+            "اسبانيا", "ايطاليا", "المانيا", "بريطانيا", "انجلترا", "امريكا", "كندا", "المكسيك",
+            "البرازيل", "الارجنتين", "تشيلي", "بيرو", "فنزويلا", "البرتغال", "بولندا", "اوكرانيا",
+            "روسيا", "تركيا", "اليونان", "رومانيا", "البانيا", "النمسا", "بلجيكا", "هولندا", "السويد",
+            "النرويج", "الدنمارك", "فنلندا", "سويسرا", "المجر", "التشيك", "سلوفاكيا", "سلوفينيا",
+            "كرواتيا", "صربيا", "البوسنه", "مقدونيا", "قبرص", "الهند", "باكستان", "بنغلاديش",
+            "اندونيسيا", "تايلاند", "فيتنام", "الصين", "اليابان", "كوريا", "استراليا", "نيوزيلندا",
+            "نيجيريا", "غانا", "كينيا", "افريقيا", "اسيا", "اوروبا", "اوربا", "اسرائيل", "ايران"
+        ]
+        if contientMot(t, interdits) || contientMot(t, interditsAr) { return false }
+
+        // 3) Bouquet thématique sans pays (Information, Documentaire, Sport,
+        //    Cinéma, Enfants…) : considéré français/international, gardé.
+        return true
     }
 
     /// Toutes les catégories d'une section (même masquées), dans l'ordre choisi.

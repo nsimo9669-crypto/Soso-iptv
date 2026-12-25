@@ -100,8 +100,8 @@ struct AppSettings: Codable, Equatable {
     /// Affichage de l'horloge en haut à droite.
     var clockShow: Bool = true
     /// Filtre des bouquets par pays : "all" (tous) ou "fr_ar" (France +
-    /// monde arabe uniquement).
-    var countryFilter: String = "all"
+    /// monde arabe uniquement). Activé par défaut.
+    var countryFilter: String = "fr_ar"
 
     init() {}
 
@@ -118,7 +118,7 @@ struct AppSettings: Codable, Equatable {
         adultFilter = try c.decodeIfPresent(Bool.self, forKey: .adultFilter) ?? false
         osdHide = try c.decodeIfPresent(Int.self, forKey: .osdHide) ?? 5
         clockShow = try c.decodeIfPresent(Bool.self, forKey: .clockShow) ?? true
-        countryFilter = try c.decodeIfPresent(String.self, forKey: .countryFilter) ?? "all"
+        countryFilter = try c.decodeIfPresent(String.self, forKey: .countryFilter) ?? "fr_ar"
     }
 
     static let osdChoices: [(String, String)] = [("3", "3"), ("5", "5"), ("7", "7")]
