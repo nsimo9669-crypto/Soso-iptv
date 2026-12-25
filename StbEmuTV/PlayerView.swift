@@ -21,7 +21,11 @@ private final class VariantesChaine {
 
 struct PlayerView: View {
     @EnvironmentObject var app: AppModel
-    let item: PlayItem
+    @State private var item: PlayItem
+
+    init(item: PlayItem) {
+        _item = State(initialValue: item)
+    }
 
     @StateObject private var engine = Lecteur()
     @State private var channels: [PlayerChannel] = []
@@ -45,6 +49,14 @@ struct PlayerView: View {
     /// Bouton choisi dans le dialogue de reprise (0 = reprendre, 1 = début).
     @State private var repriseSel: Int = 0
     @State private var osdTaskToken = UUID()
+    /// Enchaînement automatique de l'épisode suivant.
+    @State private var nextEnAttente: EpisodeRef? = nil
+    @State private var nextCountdown: Int = 0
+    @State private var nextTask: Task<Void, Never>? = nil
+    @State private var endTask: Task<Void, Never>? = nil
+    /// Dernière chaîne regardée (touche « chaîne précédente » du menu).
+    @State private var chainePrecedente: Int? = nil
+    private let compterAvantSuite = 10
 
     private struct MenuOption {
         let id: String
@@ -81,24 +93,43 @@ struct PlayerView: View {
                 if repriseDialog {
                     reprisePrompt
                 }
+
+                if let suite = nextEnAttente {
+                    nextEpisodePrompt(suite)
+                }
             }
             .frame(width: geo.size.width, height: geo.size.height)
         }
         .ignoresSafeArea()
         .navigationSonore(alternance: son,
                           onSelect: {
-                              if repriseDialog { validerChoixReprise() } else { activateSelected() }
+                              if repriseDialog {
+                                  validerChoixReprise()
+                              } else if nextEnAttente != nil {
+                                  demarrerEpisodeEnAttente()
+                              } else {
+                                  activateSelected()
+                              }
                           },
                           onMove: { dir in
-                              if repriseDialog { moveReprise(dir) } else { handle(dir) }
+                              if repriseDialog {
+                                  moveReprise(dir)
+                              } else if nextEnAttente == nil {
+                                  handle(dir)
+                              }
                           })
-        .onPlayPauseCommand { if !repriseDialog { engine.toggle() } }
+        .onPlayPauseCommand { if !repriseDialog && nextEnAttente == nil { engine.toggle() } }
         .onExitCommand {
-            quit()
+            if nextEnAttente != nil {
+                annulerEpisodeSuivant()
+            } else {
+                quit()
+            }
         }
         .onAppear {
             start()
             startAutoSave()
+            startEndWatcher()
             // Relance automatique du moteur : il redemande un lien frais à
             // chaque tentative tant que la chaîne ne joue pas.
             engine.resolveFresh = { await resoudreFrais() }
@@ -107,6 +138,8 @@ struct PlayerView: View {
             persistPosition()
             saveTask?.cancel()
             osdTask?.cancel()
+            nextTask?.cancel()
+            endTask?.cancel()
             engine.stop()
             engine.detachDrawable()
         }
@@ -246,6 +279,9 @@ struct PlayerView: View {
 
     private var menuOptions: [MenuOption] {
         var out: [MenuOption] = []
+        if item.isLive, let prev = chainePrecedente, channels.indices.contains(prev), prev != idx {
+            out.append(MenuOption(id: "prec", title: "CHAÎNE PRÉCÉDENTE", value: channels[prev].title))
+        }
         let key = item.resumeKey
         if !key.isEmpty {
             let r = app.resumePosition(for: key)
@@ -637,6 +673,8 @@ struct PlayerView: View {
 
     private func triggerOption(_ id: String) {
         switch id {
+        case "prec":
+            reviensChainePrecedente()
         case "resume":
             let r = app.resumePosition(for: item.resumeKey)
             if r > 0 { engine.seek(to: r) }
@@ -670,6 +708,11 @@ struct PlayerView: View {
             let r = key.isEmpty ? 0 : app.resumePosition(for: key)
             if r > 10 {
                 repriseCible = r
+                if item.reprendreDirect {
+                    lancerFlux()
+                    showOsdTemporarily(seconds: 5)
+                    return
+                }
                 repriseSel = 0
                 repriseDialog = true
                 showOsdTemporarily(seconds: 5)
@@ -812,7 +855,19 @@ struct PlayerView: View {
 
     private func zap(_ dir: Int) {
         guard channels.count > 1 else { return }
+        chainePrecedente = idx
         idx = (idx + dir + channels.count) % channels.count
+        menuSel = -1
+        loadCurrent()
+        showOsdTemporarily(seconds: 4)
+    }
+
+    /// Retour sur la chaîne regardée juste avant (aller-retour rapide).
+    private func reviensChainePrecedente() {
+        guard let prev = chainePrecedente, channels.indices.contains(prev), prev != idx else { return }
+        let actuel = idx
+        idx = prev
+        chainePrecedente = actuel
         menuSel = -1
         loadCurrent()
         showOsdTemporarily(seconds: 4)
@@ -861,6 +916,8 @@ struct PlayerView: View {
         persistPosition()
         saveTask?.cancel()
         osdTask?.cancel()
+        nextTask?.cancel()
+        endTask?.cancel()
         engine.stop()
         engine.detachDrawable()
         // Fermer par l'état (la feuille plein écran est pilotée par app.player) :
@@ -893,7 +950,123 @@ struct PlayerView: View {
             return
         }
         if p > 15 {
-            app.saveResume(for: key, seconds: p)
+            app.noteLecture(item, position: p, duree: d)
         }
+    }
+
+    // MARK: - Enchaînement automatique des épisodes
+
+    private func startEndWatcher() {
+        endTask?.cancel()
+        endTask = Task {
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                if Task.isCancelled { return }
+                await MainActor.run { self.verifierFinEpisode() }
+            }
+        }
+    }
+
+    /// Dernières secondes de l'épisode : propose et lance le suivant.
+    private func verifierFinEpisode() {
+        guard !item.isLive, item.episodeSuivant != nil, nextEnAttente == nil, !repriseDialog else { return }
+        guard engine.started else { return }
+        if engine.ended {
+            programmerEpisodeSuivant()
+            return
+        }
+        guard !engine.isPlaying else { return }
+        let d = engine.duration
+        guard d > 60 else { return }
+        guard engine.position >= d - 2.5 else { return }
+        programmerEpisodeSuivant()
+    }
+
+    private func programmerEpisodeSuivant() {
+        guard let suivant = item.episodeSuivant else { return }
+        nextEnAttente = suivant.ref
+        nextCountdown = compterAvantSuite
+        nextTask?.cancel()
+        nextTask = Task {
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                if Task.isCancelled { return }
+                await MainActor.run {
+                    guard self.nextEnAttente != nil else { return }
+                    if self.nextCountdown > 1 {
+                        self.nextCountdown -= 1
+                    } else {
+                        self.demarrerEpisodeEnAttente()
+                    }
+                }
+            }
+        }
+    }
+
+    private func annulerEpisodeSuivant() {
+        nextTask?.cancel()
+        nextTask = nil
+        nextEnAttente = nil
+        nextCountdown = 0
+    }
+
+    private func demarrerEpisodeEnAttente() {
+        nextTask?.cancel()
+        nextTask = nil
+        guard let suivant = item.episodeSuivant else {
+            nextEnAttente = nil
+            nextCountdown = 0
+            return
+        }
+        nextEnAttente = nil
+        nextCountdown = 0
+        let ancienneCle = item.resumeKey
+        if !ancienneCle.isEmpty { app.clearResume(for: ancienneCle) }
+        let ep = suivant.ref.episode
+        var p = PlayItem(title: ep.title, subtitle: item.seriesName, isLive: false,
+                         section: "series",
+                         item: CatalogItem(id: ep.id, name: ep.title, cmd: ep.cmd))
+        p.seriesName = item.seriesName
+        p.episodes = item.episodes
+        p.episodeIndex = suivant.index
+        engine.stop()
+        item = p
+        repriseCible = 0
+        pendingResume = nil
+        repriseDialog = false
+        errorMsg = ""
+        loading = true
+        let r = app.resumePosition(for: p.resumeKey)
+        if r > 10 { repriseCible = r }
+        lancerFlux()
+        showOsdTemporarily(seconds: 5)
+    }
+
+    private func nextEpisodePrompt(_ suite: EpisodeRef) -> some View {
+        VStack(spacing: 16) {
+            Text("ÉPISODE SUIVANT")
+                .font(.system(size: 20, weight: .heavy))
+                .foregroundColor(Color(hex: 0x7CE0FF))
+            Text("S\(suite.season) E\(suite.number)  ·  \(suite.episode.title)")
+                .font(.system(size: 30, weight: .bold))
+                .foregroundColor(.white)
+                .lineLimit(2)
+                .multilineTextAlignment(.center)
+            ZStack(alignment: .leading) {
+                Capsule().fill(Color.white.opacity(0.22)).frame(width: 520, height: 10)
+                Capsule().fill(Color(hex: 0xFFD700))
+                    .frame(width: max(8, 520 * CGFloat(1 - Double(nextCountdown) / Double(max(1, compterAvantSuite)))), height: 10)
+            }
+            Text("Lecture dans \(nextCountdown) s")
+                .font(.system(size: 22, weight: .semibold))
+                .foregroundColor(.white.opacity(0.85))
+                .monospacedDigit()
+            Text("OK : lire maintenant   ·   Échap : rester ici")
+                .font(.system(size: 18, weight: .semibold))
+                .foregroundColor(.white.opacity(0.55))
+        }
+        .padding(40)
+        .background(RoundedRectangle(cornerRadius: 22).fill(Color.black.opacity(0.86)))
+        .overlay(RoundedRectangle(cornerRadius: 22).stroke(Color.white.opacity(0.18), lineWidth: 1))
     }
 }

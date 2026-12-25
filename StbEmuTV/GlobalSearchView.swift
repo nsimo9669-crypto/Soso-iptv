@@ -1,0 +1,119 @@
+import SwiftUI
+
+/// Recherche globale : un seul champ pour les chaînes, les films et les séries.
+struct GlobalSearchView: View {
+    @EnvironmentObject var app: AppModel
+    @State private var query: String = ""
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            Color.clear
+                .frame(width: 1920, height: 1080)
+                .contentShape(Rectangle())
+            HeaderView(section: "RECHERCHE", title: "FILMS · SÉRIES · CHAÎNES")
+            VStack(alignment: .leading, spacing: 22) {
+                champRecherche
+                ScrollView(.vertical) {
+                    LazyVStack(alignment: .leading, spacing: 20) {
+                        if !app.rechercheChaines.isEmpty {
+                            titreSection("CHAÎNES TV (\(app.rechercheChaines.count))")
+                            ForEach(app.rechercheChaines) { it in
+                                ligne(it, badge: "TV") { ouvrirChaine(it) }
+                            }
+                        }
+                        if !app.rechercheVod.isEmpty {
+                            titreSection("FILMS (\(app.rechercheVod.count))")
+                            ForEach(app.rechercheVod) { it in
+                                ligne(it, badge: "FILM") { app.playVod(it) }
+                            }
+                        }
+                        if !app.rechercheSeries.isEmpty {
+                            titreSection("SÉRIES (\(app.rechercheSeries.count))")
+                            ForEach(app.rechercheSeries) { it in
+                                ligne(it, badge: "SÉRIE") { app.openEpisodes(it) }
+                            }
+                        }
+                        if !query.isEmpty && app.rechercheChaines.isEmpty
+                            && app.rechercheVod.isEmpty && app.rechercheSeries.isEmpty {
+                            Text("Aucun résultat")
+                                .font(.system(size: 25.5, weight: .semibold))
+                                .foregroundColor(.white)
+                        }
+                    }
+                    .padding(.bottom, 40)
+                }
+                .frame(width: 1150, height: 700, alignment: .topLeading)
+                Text("▲▼ résultats   ·   OK ouvrir   ·   Échap retour")
+                    .font(.system(size: 19.5, weight: .semibold))
+                    .foregroundColor(Color(hex: 0xB9CDF5))
+            }
+            .offset(x: 225, y: 130)
+        }
+        .frame(width: 1920, height: 1080, alignment: .topLeading)
+        .onExitCommand { app.back() }
+        .onDisappear { app.rechercherTout("") }
+    }
+
+    private var champRecherche: some View {
+        TextField("Nom d'un film, d'une série ou d'une chaîne…", text: $query)
+            .textFieldStyle(PlainTextFieldStyle())
+            .font(.system(size: 30, weight: .semibold))
+            .foregroundColor(.white)
+            .padding(18)
+            .frame(width: 1100)
+            .background(RoundedRectangle(cornerRadius: 12).fill(Color(hex: 0x08206E)))
+            .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.white.opacity(0.6), lineWidth: 3))
+            .onChange(of: query) { _, q in
+                app.rechercherTout(q)
+            }
+    }
+
+    private func titreSection(_ t: String) -> some View {
+        Text(t)
+            .font(.system(size: 22, weight: .heavy))
+            .foregroundColor(Color(hex: 0x7CE0FF))
+    }
+
+    private func ligne(_ it: CatalogItem, badge: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 16) {
+                Text(badge)
+                    .font(.system(size: 15, weight: .heavy))
+                    .foregroundColor(Color(hex: 0x0A2A6B))
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .frame(width: 84, alignment: .center)
+                    .background(Capsule().fill(Color(hex: 0x38BDF8)))
+                Text(it.name)
+                    .font(.system(size: 24, weight: .semibold))
+                    .foregroundColor(.white)
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+                if let y = it.year {
+                    Text(String(y))
+                        .font(.system(size: 19, weight: .semibold))
+                        .foregroundColor(.white.opacity(0.7))
+                }
+            }
+            .padding(.horizontal, 18)
+            .frame(width: 1100, height: 72)
+            .background(
+                RoundedRectangle(cornerRadius: 9).fill(
+                    LinearGradient(colors: [Color(hex: 0x1E63E8), Color(hex: 0x123EA8)],
+                                   startPoint: .leading, endPoint: .trailing))
+            )
+            .overlay(RoundedRectangle(cornerRadius: 9).stroke(Color(hex: 0x82B9FF, alpha: 0.25), lineWidth: 1.5))
+        }
+        .buttonStyle(BoutonSansEffet())
+    }
+
+    private func ouvrirChaine(_ it: CatalogItem) {
+        guard let ch = app.channels.first(where: { $0.id == it.id }) else { return }
+        let list = app.channelsFor(ch.genreId)
+        if let i = list.firstIndex(where: { $0.id == ch.id }) {
+            app.playChannel(list, index: i)
+        } else {
+            app.playChannel([ch], index: 0)
+        }
+    }
+}

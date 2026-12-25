@@ -196,6 +196,15 @@ struct PlayerChannel: Identifiable, Hashable {
     let cmd: String
 }
 
+/// Épisode replacé dans sa saison (liste plate utilisée pour l'affichage
+/// des épisodes et pour l'enchaînement automatique).
+struct EpisodeRef: Codable, Hashable, Identifiable {
+    let episode: Episode
+    let season: Int
+    let number: Int
+    var id: String { "\(season)-\(number)-\(episode.id)" }
+}
+
 struct PlayItem: Identifiable {
     let id = UUID()
     let title: String
@@ -206,12 +215,39 @@ struct PlayItem: Identifiable {
     var item: CatalogItem? = nil
     var channels: [PlayerChannel] = []
     var startIndex: Int = 0
+    /// Série en cours : nom, liste complète des épisodes et position.
+    var seriesName: String = ""
+    var episodes: [EpisodeRef] = []
+    var episodeIndex: Int = -1
+    /// Lancé depuis « Continuer à regarder » : reprendre sans redemander.
+    var reprendreDirect: Bool = false
 
     /// Clé de reprise de lecture (VOD, épisodes) : vide pour le direct.
     var resumeKey: String {
         if isLive { return "" }
         return item?.id ?? ""
     }
+
+    /// Épisode suivant dans la série, s'il existe.
+    var episodeSuivant: (ref: EpisodeRef, index: Int)? {
+        guard !episodes.isEmpty, episodeIndex >= 0, episodeIndex + 1 < episodes.count else { return nil }
+        return (episodes[episodeIndex + 1], episodeIndex + 1)
+    }
+}
+
+/// Film ou épisode commencé, affiché dans « Continuer à regarder ».
+struct Reprise: Identifiable, Codable {
+    let key: String
+    let section: String
+    let titre: String
+    let detail: String
+    let position: Double
+    let duree: Double
+    let item: CatalogItem
+    let episodes: [EpisodeRef]
+    let episodeIndex: Int
+    let date: Double
+    var id: String { key }
 }
 
 enum SourceKind: String, Codable {

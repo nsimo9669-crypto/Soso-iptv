@@ -65,6 +65,17 @@ struct HomeView: View {
         guard selRow >= 0, selRow < all.count else { return [] }
         let r = all[selRow]
         let sec = app.section
+        if r.id.hasPrefix("reprise:") {
+            let key = String(r.id.dropFirst("reprise:".count))
+            return [
+                TVMenuAction(title: "Reprendre", symbol: "play.fill") {
+                    app.reprendre(key)
+                },
+                TVMenuAction(title: "Retirer de la liste", symbol: "xmark", destructive: true) {
+                    app.oublierReprise(key)
+                }
+            ]
+        }
         guard r.isCat, sec == "live" || sec == "vod" || sec == "series" else { return [] }
         return [
             TVMenuAction(title: "Déplacer en haut", symbol: "arrow.up.to.line") {
@@ -222,6 +233,7 @@ struct HomeView: View {
 
     private var sideItems: [SideItem] {
         [
+            SideItem(id: "recherche", title: "RECHERCHE GLOBALE", sub: "FILMS · SÉRIES · CHAÎNES", symbol: "magnifyingglass"),
             SideItem(id: "portals", title: "PORTAILS", sub: "GÉRER VOS PROFILS", symbol: "rectangle.stack.fill"),
             SideItem(id: "favfilter", title: "FAVORITE",
                      sub: app.favFilterActive ? "FILTRE ACTIF — OK POUR LE COUPER" : "FILTRER LES CATÉGORIES FAVORITES",
@@ -275,6 +287,7 @@ struct HomeView: View {
     private func runSideItem() {
         guard sideIdx >= 0, sideIdx < sideItems.count else { return }
         switch sideItems[sideIdx].id {
+        case "recherche": app.go(.recherche)
         case "portals": app.go(.portals)
         case "favfilter": app.toggleFavFilter()
         case "favgenres": app.go(.favGenres)
@@ -293,6 +306,14 @@ struct HomeView: View {
         guard selRow >= 0, selRow < all.count else { return }
         let r = all[selRow]
         let sec = app.section
+        if r.id.hasPrefix("reprise:") {
+            app.reprendre(String(r.id.dropFirst("reprise:".count)))
+            return
+        }
+        if r.id == "recherche" {
+            app.go(.recherche)
+            return
+        }
         switch sec {
         case "sources":
             if r.id == "add" {

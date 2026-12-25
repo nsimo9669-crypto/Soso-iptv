@@ -15,6 +15,7 @@ enum Route: Equatable {
     case deleteGenres
     case settings
     case backup
+    case recherche
 }
 
 struct HomeRow: Identifiable, Hashable {
@@ -140,6 +141,15 @@ final class AppModel: ObservableObject {
     // Reprise de lecture (VOD / épisodes) — publiée pour que les écrans
     // (affiches, fiches, épisodes) montrent la progression dès qu'elle change.
     @Published private var resumeMap: [String: Double] = [:]
+    /// « Continuer à regarder » : films et épisodes commencés, du plus récent
+    /// au plus ancien.
+    @Published var reprises: [Reprise] = []
+
+    // Recherche globale (accueil) : un seul champ pour chaînes, films, séries.
+    @Published var rechercheChaines: [CatalogItem] = []
+    @Published var rechercheVod: [CatalogItem] = []
+    @Published var rechercheSeries: [CatalogItem] = []
+    private var rechercheToken = UUID()
 
     static let sections = ["live", "vod", "series"]
 
@@ -168,6 +178,7 @@ final class AppModel: ObservableObject {
         loadSources()
         loadFavorites()
         loadResume()
+        loadReprises()
         loadCatPrefs()
     }
 
@@ -1185,13 +1196,23 @@ final class AppModel: ObservableObject {
         case "live":
             return liveRows()
         default:
-            var rows: [HomeRow] = [
+            var rows: [HomeRow] = []
+            // « Continuer à regarder » : les films / épisodes commencés, en tête.
+            for r in reprisesRecentes(section).prefix(3) {
+                let reste = r.duree > 0 ? max(0, r.duree - r.position) : r.position
+                let val = r.duree > 0 ? "reste " + texteTemps(reste) : texteTemps(r.position)
+                rows.append(HomeRow(id: "reprise:" + r.key,
+                                    title: "▶ " + r.titre + (r.detail.isEmpty ? "" : "  " + r.detail),
+                                    isCat: false, value: val))
+            }
+            rows.append(HomeRow(id: "recherche", title: "RECHERCHE GLOBALE", isCat: false))
+            rows.append(contentsOf: [
                 HomeRow(id: "fav", title: "FAVORITE", isCat: false),
                 HomeRow(id: "*", title: "ALL", isCat: false),
                 HomeRow(id: "@today", title: "AJOUTÉS AUJOURD'HUI", isCat: false),
                 HomeRow(id: "@yesterday", title: "AJOUTÉS HIER", isCat: false),
                 HomeRow(id: "@week", title: "7 DERNIERS JOURS", isCat: false),
-            ]
+            ])
             for g in visibleCatGenres(section) {
                 rows.append(HomeRow(id: g.id, title: g.title, isCat: true))
             }
@@ -1202,6 +1223,7 @@ final class AppModel: ObservableObject {
     func liveRows() -> [HomeRow] {
         if let cached = memoLiveRows { return cached }
         var rows: [HomeRow] = [
+            HomeRow(id: "recherche", title: "RECHERCHE GLOBALE", isCat: false),
             HomeRow(id: "fav", title: "FAVORITE", isCat: false),
             HomeRow(id: "*", title: "ALL", isCat: false),
         ]
@@ -1769,9 +1791,140 @@ final class AppModel: ObservableObject {
     }
 
     func clearResume(for key: String) {
-        guard !key.isEmpty, resumeMap[key] != nil else { return }
+        guard !key.isEmpty else { return }
         resumeMap.removeValue(forKey: key)
         UserDefaults.standard.set(resumeMap, forKey: "resume.positions")
+        if reprises.contains(where: { $0.key == key }) {
+            reprises.removeAll { $0.key == key }
+            saveReprises()
+        }
+    }
+
+    private func loadReprises() {
+        guard let data = UserDefaults.standard.data(forKey: "reprises.v1"),
+              let list = try? JSONDecoder().decode([Reprise].self, from: data) else { return }
+        reprises = list
+    }
+
+    private func saveReprises() {
+        if let data = try? JSONEncoder().encode(reprises) {
+            UserDefaults.standard.set(data, forKey: "reprises.v1")
+        }
+    }
+
+    /// Pendant la lecture : enregistre la position et met à jour la liste
+    /// « Continuer à regarder » (film ou épisode, avec sa progression).
+    func noteLecture(_ lecture: PlayItem, position: Double, duree: Double) {
+        let key = lecture.resumeKey
+        guard !key.isEmpty, position > 15 else { return }
+        resumeMap[key] = position
+        UserDefaults.standard.set(resumeMap, forKey: "resume.positions")
+        let detail: String
+        if lecture.section == "series", lecture.episodes.indices.contains(lecture.episodeIndex) {
+            let e = lecture.episodes[lecture.episodeIndex]
+            detail = "S\(e.season) E\(e.number)"
+        } else if let y = lecture.item?.year {
+            detail = String(y)
+        } else {
+            detail = ""
+        }
+        let titre = (lecture.section == "series" && !lecture.seriesName.isEmpty) ? lecture.seriesName : lecture.title
+        let base = lecture.item ?? CatalogItem(id: key, name: lecture.title, cmd: "")
+        let r = Reprise(key: key, section: lecture.section, titre: titre, detail: detail,
+                        position: position, duree: duree, item: base,
+                        episodes: lecture.episodes, episodeIndex: lecture.episodeIndex,
+                        date: Date().timeIntervalSince1970)
+        reprises.removeAll { $0.key == key }
+        reprises.insert(r, at: 0)
+        if reprises.count > 8 { reprises = Array(reprises.prefix(8)) }
+        saveReprises()
+    }
+
+    func reprisesRecentes(_ section: String) -> [Reprise] {
+        reprises.filter { $0.section == section && $0.position > 10 }
+    }
+
+    func oublierReprise(_ key: String) {
+        guard !key.isEmpty else { return }
+        clearResume(for: key)
+    }
+
+    /// Relance le film ou l'épisode d'une entrée « Continuer à regarder ».
+    func reprendre(_ key: String) {
+        guard let r = reprises.first(where: { $0.key == key }) else { return }
+        var titre = r.item.name
+        if r.section == "series", r.episodes.indices.contains(r.episodeIndex) {
+            titre = r.episodes[r.episodeIndex].episode.title
+        }
+        var p = PlayItem(title: titre, subtitle: r.section == "series" ? r.titre : r.detail,
+                         isLive: false, section: r.section, item: r.item)
+        p.reprendreDirect = true
+        if r.section == "series" {
+            p.seriesName = r.titre
+            p.episodes = r.episodes
+            p.episodeIndex = r.episodeIndex
+        }
+        player = p
+    }
+
+    func texteTemps(_ s: Double) -> String {
+        let total = max(0, Int(s))
+        let h = total / 3600
+        let m = (total % 3600) / 60
+        let sec = total % 60
+        if h > 0 { return String(format: "%d:%02d:%02d", h, m, sec) }
+        return String(format: "%02d:%02d", m, sec)
+    }
+
+    // MARK: - Recherche globale (chaînes + films + séries)
+
+    func rechercherTout(_ query: String) {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        if q.isEmpty {
+            rechercheChaines = []
+            rechercheVod = []
+            rechercheSeries = []
+            return
+        }
+        rechercheToken = UUID()
+        let idsLive = idsCategoriesAutorisees("live")
+        let baseCh = (settings.countryFilter == "all" || idsLive.isEmpty) ? channels : channels.filter { idsLive.contains($0.genreId) }
+        rechercheChaines = Array(baseCh.filter { rechercheCorrespond($0.name, query) }.prefix(40))
+            .map { CatalogItem(id: $0.id, name: $0.name, cmd: $0.cmd) }
+        remplirRecherche(section: "vod", query: query) { [weak self] list in self?.rechercheVod = list }
+        remplirRecherche(section: "series", query: query) { [weak self] list in self?.rechercheSeries = list }
+    }
+
+    private func remplirRecherche(section: String, query: String, assign: @escaping ([CatalogItem]) -> Void) {
+        let all = section == "vod" ? vodAll : seriesAll
+        let ids = idsCategoriesAutorisees(section)
+        let filtrer: ([CatalogItem]) -> [CatalogItem] = { list in
+            let base = (self.settings.countryFilter == "all" || ids.isEmpty) ? list : list.filter { ids.contains($0.provider) }
+            return Array(base.filter { self.rechercheCorrespond($0.name, query) }.prefix(40))
+        }
+        if !all.isEmpty || isDemo || stalker == nil {
+            assign(filtrer(all))
+            return
+        }
+        guard let client = stalker else { assign([]); return }
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let sec = section == "series" ? "series" : "vod"
+        let jeton = rechercheToken
+        Task { [weak self] in
+            var out: [CatalogItem] = []
+            var vus = Set<String>()
+            for page in 1...3 {
+                if Task.isCancelled { break }
+                let res = await client.catalogPage(section: sec, genre: "*", page: page, search: q)
+                if res.items.isEmpty { break }
+                for it in res.items where !vus.contains(it.id) { vus.insert(it.id); out.append(it) }
+                if res.total > 0, res.perPage > 0, page * res.perPage >= res.total { break }
+            }
+            DispatchQueue.main.async {
+                guard let self, jeton == self.rechercheToken else { return }
+                assign(filtrer(out))
+            }
+        }
     }
 
     func playChannel(_ list: [TVChannel], index: Int) {
@@ -1876,8 +2029,30 @@ final class AppModel: ObservableObject {
         player = PlayItem(title: item.name, subtitle: sub, isLive: false, section: "vod", item: item)
     }
 
-    func playEpisode(_ ep: Episode, seriesName: String) {
+    func playEpisode(_ ep: Episode, seriesName: String, saison: Int = 0, numero: Int = 0) {
         let item = CatalogItem(id: ep.id, name: ep.title, cmd: ep.cmd)
-        player = PlayItem(title: ep.title, subtitle: seriesName, isLive: false, section: "series", item: item)
+        var p = PlayItem(title: ep.title, subtitle: seriesName, isLive: false, section: "series", item: item)
+        p.seriesName = seriesName
+        let flat = episodesPlats()
+        p.episodes = flat
+        if let i = flat.firstIndex(where: { $0.episode.id == ep.id && (saison == 0 || $0.season == saison) && (numero == 0 || $0.number == numero) }) {
+            p.episodeIndex = i
+        } else if let i = flat.firstIndex(where: { $0.episode.id == ep.id }) {
+            p.episodeIndex = i
+        }
+        player = p
+    }
+
+    /// épisodes de la série ouverte, dans l'ordre d'affichage (saisons puis
+    /// épisodes), avec leur saison et leur numéro.
+    private func episodesPlats() -> [EpisodeRef] {
+        guard let it = episodesItem else { return [] }
+        var out: [EpisodeRef] = []
+        for s in it.seasons.sorted(by: { $0.number < $1.number }) {
+            for (i, e) in s.episodes.enumerated() {
+                out.append(EpisodeRef(episode: e, season: s.number, number: i + 1))
+            }
+        }
+        return out
     }
 }

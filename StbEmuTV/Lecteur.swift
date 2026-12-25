@@ -43,6 +43,8 @@ final class Lecteur: NSObject, ObservableObject {
     @Published var audioTrackName: String = ""
     @Published var subtitleName: String = "AUCUN"
     @Published var subtitleCount: Int = 0
+    /// Lecture arrivée au bout (film / épisode) — base de l'enchaînement auto.
+    @Published var ended = false
 
     /// Liens frais pour la relance automatique (fournis par l'application).
     var resolveFresh: (() async -> ResolvedStream?)?
@@ -74,12 +76,21 @@ final class Lecteur: NSObject, ObservableObject {
     private var enRelance = false
     private var secoursEpuise = false
     private var pont: Set<AnyCancellable> = []
+    private var finObserver: NSObjectProtocol? = nil
 
     override init() {
         super.init()
         avPlayer.automaticallyWaitsToMinimizeStalling = true
         avPlayer.preventsDisplaySleepDuringVideoPlayback = true
         avPlayer.actionAtItemEnd = .pause
+        // Fin de lecture AVPlayer : l'élément courant est arrivé au bout.
+        finObserver = NotificationCenter.default.addObserver(
+            forName: .AVPlayerItemDidPlayToEndTime, object: nil, queue: .main) { [weak self] note in
+            guard let self, self.utiliseAV,
+                  let objet = note.object as? AVPlayerItem,
+                  objet === self.avPlayer.currentItem else { return }
+            self.ended = true
+        }
         vlc.resolveFresh = { [weak self] in
             guard let self else { return nil }
             if let f = self.resolveFresh { return await f() }
@@ -113,6 +124,10 @@ final class Lecteur: NSObject, ObservableObject {
         vlc.$affiche.receive(on: RunLoop.main).sink { [weak self] _ in
             guard let self, !self.utiliseAV else { return }
             self.majVisibilite()
+        }.store(in: &pont)
+        vlc.$fini.receive(on: RunLoop.main).sink { [weak self] v in
+            guard let self, !self.utiliseAV else { return }
+            if self.ended != v { self.ended = v }
         }.store(in: &pont)
     }
 
@@ -174,6 +189,7 @@ final class Lecteur: NSObject, ObservableObject {
         avEnTetes = headers
         avLive = live
         avSettings = settings
+        ended = false
         dernierTemps = -1
         dernierProgres = Date()
         if doitUtiliserAV(propre) {
@@ -191,6 +207,7 @@ final class Lecteur: NSObject, ObservableObject {
         if !utiliseAV { vlc.stop() }
         utiliseAV = true
         avSettings = settings
+        ended = false
         demoAV()
         majVisibilite()
         AudioSessionSetup.configure()
@@ -251,6 +268,7 @@ final class Lecteur: NSObject, ObservableObject {
         let venaitDeAV = utiliseAV
         arreterMinuteur()
         utiliseAV = false
+        ended = false
         if venaitDeAV {
             avPlayer.pause()
             vlc.stop()
@@ -371,6 +389,7 @@ final class Lecteur: NSObject, ObservableObject {
         subtitleCount = 0
         avPosition = 0
         avDuration = 0
+        ended = false
         majVisibilite()
     }
 

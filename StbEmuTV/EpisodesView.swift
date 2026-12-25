@@ -5,6 +5,7 @@ struct EpisodesView: View {
     @State private var sel: Int = 0
     @State private var son: Bool = false
     @State private var accelerateur = Accelerateur()
+    @State private var enGrille: Bool = true
 
     private struct Ligne: Identifiable {
         let season: Int
@@ -29,18 +30,42 @@ struct EpisodesView: View {
         return out
     }
 
+    private var menuActions: [TVMenuAction] {
+        var acts: [TVMenuAction] = []
+        if enGrille {
+            acts.append(TVMenuAction(title: "AFFICHER EN LISTE", symbol: "list.bullet") {
+                enGrille = false
+            })
+        } else {
+            acts.append(TVMenuAction(title: "AFFICHER EN GRILLE", symbol: "square.grid.2x2") {
+                enGrille = true
+            })
+        }
+        acts.append(TVMenuAction(title: "SAISON PRÉCÉDENTE", symbol: "arrow.left") {
+            changerSaison(-1)
+        })
+        acts.append(TVMenuAction(title: "SAISON SUIVANTE", symbol: "arrow.right") {
+            changerSaison(1)
+        })
+        return acts
+    }
+
     var body: some View {
         ZStack(alignment: .topLeading) {
             Color.clear
                 .frame(width: 1920, height: 1080)
                 .contentShape(Rectangle())
             HeaderView(section: "SERIES", title: item?.name ?? "")
-            leftList
+            if enGrille {
+                grilleEpisodes
+            } else {
+                leftList
+            }
             rightInfo
             footer
         }
         .frame(width: 1920, height: 1080, alignment: .topLeading)
-        .navigationSonore(alternance: son, onSelect: activateSelected,
+        .navigationSonore(alternance: son, menu: menuActions, onSelect: activateSelected,
                           onMove: { dir in move(dir) })
         .onExitCommand { app.back() }
         .onAppear {
@@ -64,7 +89,135 @@ struct EpisodesView: View {
         if count == 0 { sel = 0 } else { sel = min(max(0, sel), count - 1) }
     }
 
-    // MARK: - Liste des épisodes
+    private func saisonCourante() -> Int? {
+        rows.indices.contains(sel) ? rows[sel].season : nil
+    }
+
+    private func nombreEpisodesSaison(_ s: Int) -> Int {
+        rows.filter { $0.season == s }.count
+    }
+
+    private func headerSaison() -> some View {
+        let s = saisonCourante() ?? 1
+        let n = nombreEpisodesSaison(s)
+        return HStack(spacing: 10) {
+            Text("SAISON \(s)")
+                .font(.system(size: 24, weight: .heavy))
+                .foregroundColor(.white)
+            Text("\(n) épisode\(n > 1 ? "s" : "")")
+                .font(.system(size: 18, weight: .semibold))
+                .foregroundColor(Color(hex: 0xCFE2FF))
+            Spacer(minLength: 0)
+            Text("MENU (appui long) : liste / saison")
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundColor(.white.opacity(0.45))
+        }
+        .frame(width: 861, height: 34, alignment: .leading)
+    }
+
+    // MARK: - Affichage en grille (comme les séries)
+
+    private var grilleEpisodes: some View {
+        let all = rows
+        let total = all.count
+        let cols = 4
+        let totalRows = total == 0 ? 0 : Int(ceil(Double(total) / Double(cols)))
+        let currentRow = sel / cols
+        let startRow = totalRows <= 3 ? 0 : min(max(0, currentRow - 1), totalRows - 3)
+        let endRow = min(totalRows, startRow + 3)
+        let startIdx = startRow * cols
+        let endIdx = min(total, endRow * cols)
+        let slice: [Ligne] = startIdx < endIdx ? Array(all[startIdx..<endIdx]) : []
+        let gridCols = Array(repeating: GridItem(.fixed(198), spacing: 22.5, alignment: .top), count: cols)
+        return VStack(alignment: .leading, spacing: 14) {
+            if total > 0 {
+                headerSaison()
+                LazyVGrid(columns: gridCols, spacing: 24) {
+                    ForEach(Array(slice.enumerated()), id: \.offset) { off, ligne in
+                        let idx = startIdx + off
+                        carteEpisode(ligne, selected: idx == sel)
+                    }
+                }
+            } else {
+                Text("Chargement des épisodes…")
+                    .font(.system(size: 24, weight: .semibold))
+                    .foregroundColor(.white)
+                    .frame(width: 528, height: 81)
+            }
+        }
+        .frame(width: 861, height: 855, alignment: .topLeading)
+        .offset(x: 225, y: 150)
+    }
+
+    private func carteEpisode(_ ligne: Ligne, selected: Bool) -> some View {
+        let ep = ligne.episode
+        let reprise = app.resumePosition(for: ep.id)
+        let dureeSec = Double((ep.duration ?? 0) * 60)
+        let ratio: Double = (dureeSec > 0 && reprise > 10) ? min(1, reprise / dureeSec) : 0
+        let couleurs = paletteColors(item?.name ?? "Série")
+        let poster = item?.poster
+        return ZStack(alignment: .topLeading) {
+            LinearGradient(colors: [couleurs[0], couleurs[1], couleurs[2]],
+                           startPoint: .topLeading, endPoint: .bottomTrailing)
+                .frame(width: 198, height: 230)
+            if let poster, !poster.isEmpty {
+                CachedImage(url: poster)
+                    .frame(width: 198, height: 230)
+                    .clipped()
+            }
+            LinearGradient(colors: [Color.black.opacity(0.05), Color.black.opacity(0.82)],
+                           startPoint: .center, endPoint: .bottom)
+                .frame(width: 198, height: 230)
+            Text("S\(ligne.season) E\(ligne.number)")
+                .font(.system(size: 19, weight: .heavy))
+                .foregroundColor(Color(hex: 0x0A2A6B))
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(RoundedRectangle(cornerRadius: 6).fill(Color.white))
+                .padding(10)
+            VStack(alignment: .leading, spacing: 5) {
+                Spacer(minLength: 0)
+                Text(ep.title)
+                    .font(.system(size: 16, weight: .bold))
+                    .foregroundColor(.white)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+                HStack(spacing: 8) {
+                    if let d = ep.duration {
+                        Text("\(d) min")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundColor(Color(hex: 0xD7E5FF))
+                    }
+                    if reprise > 10 {
+                        Text("▶ \(timeString(reprise))")
+                            .font(.system(size: 14, weight: .bold))
+                            .foregroundColor(Color(hex: 0xFFD700))
+                    }
+                }
+            }
+            .padding(10)
+            .frame(width: 198, height: 230, alignment: .bottomLeading)
+            if ratio > 0 {
+                GeometryReader { geo in
+                    ZStack(alignment: .leading) {
+                        Color.black.opacity(0.55)
+                        Color(hex: 0xFFD700)
+                            .frame(width: max(3, geo.size.width * CGFloat(ratio)))
+                    }
+                }
+                .frame(height: 6)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+            }
+        }
+        .frame(width: 198, height: 230)
+        .clipShape(RoundedRectangle(cornerRadius: 9))
+        .overlay(RoundedRectangle(cornerRadius: 9)
+            .stroke(selected ? Color(hex: 0xFFD700) : Color.clear, lineWidth: 4.5))
+        .scaleEffect(selected ? 1.04 : 1.0)
+        .animation(.easeOut(duration: 0.1), value: selected)
+    }
+
+    // MARK: - Affichage en liste
 
     private var leftList: some View {
         let all = rows
@@ -84,7 +237,7 @@ struct EpisodesView: View {
                 ForEach(Array(slice.enumerated()), id: \.offset) { off, ligne in
                     let idx = start + off
                     if idx == start || all[idx - 1].season != ligne.season {
-                        saisonHeader(ligne.season, nombre: all.filter { $0.season == ligne.season }.count)
+                        saisonHeader(ligne.season, nombre: nombreEpisodesSaison(ligne.season))
                     }
                     ligneEpisode(ligne, selected: idx == sel)
                 }
@@ -221,15 +374,18 @@ struct EpisodesView: View {
             }
             Spacer(minLength: 0)
         }
-        .frame(width: 1059, alignment: .leading)
-        .offset(x: 804, y: 105)
+        .frame(width: 757.5, alignment: .leading)
+        .offset(x: 1102.5, y: 99)
     }
 
     private var footer: some View {
         let total = rows.count
         let pos = total == 0 ? 0 : sel + 1
         let saison = rows.indices.contains(sel) ? "S\(rows[sel].season) E\(rows[sel].number)" : ""
-        return Text("\(pos) / \(total) ÉPISODES \(saison)   ·   ▲▼ Choisir   ◀ ▶ Saison   OK Lire")
+        let aide = enGrille
+            ? "▲▼ ◀▶ Choisir   ·   OK Lire"
+            : "▲▼ Choisir   ◀ ▶ Saison   ·   OK Lire"
+        return Text("\(pos) / \(total) ÉPISODES \(saison)   ·   \(aide)")
             .font(.system(size: 21, weight: .semibold))
             .foregroundColor(Color(hex: 0xE2ECFF))
             .offset(x: 225, y: 1080 - 114)
@@ -244,16 +400,24 @@ struct EpisodesView: View {
         switch dir {
         case .up:
             let pas = accelerateur.pas(dir)
-            sel = max(0, sel - pas)
+            sel = max(0, sel - (enGrille ? 4 * pas : pas))
         case .down:
             let pas = accelerateur.pas(dir)
-            sel = min(count - 1, sel + pas)
+            sel = min(count - 1, sel + (enGrille ? 4 * pas : pas))
         case .left:
             accelerateur.reset()
-            changerSaison(-1)
+            if enGrille {
+                sel = max(0, sel - 1)
+            } else {
+                changerSaison(-1)
+            }
         case .right:
             accelerateur.reset()
-            changerSaison(1)
+            if enGrille {
+                sel = min(count - 1, sel + 1)
+            } else {
+                changerSaison(1)
+            }
         default:
             break
         }
@@ -279,6 +443,7 @@ struct EpisodesView: View {
         let all = rows
         guard sel >= 0, sel < all.count, let it = item else { return }
         accelerateur.reset()
-        app.playEpisode(all[sel].episode, seriesName: it.name)
+        app.playEpisode(all[sel].episode, seriesName: it.name,
+                        saison: all[sel].season, numero: all[sel].number)
     }
 }

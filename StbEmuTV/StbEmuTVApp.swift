@@ -85,6 +85,8 @@ struct RootView: View {
             SettingsView()
         case .backup:
             BackupView()
+        case .recherche:
+            GlobalSearchView()
         }
     }
 }

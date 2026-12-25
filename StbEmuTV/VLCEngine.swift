@@ -34,6 +34,8 @@ final class VLCEngine: NSObject, ObservableObject, VLCMediaPlayerDelegate {
     @Published var audioTrackName: String = ""
     @Published var subtitleName: String = "AUCUN"
     @Published var subtitleCount: Int = 0
+    /// Lecture arrivée au bout (VOD / épisode) : sert à l'enchaînement auto.
+    @Published var fini = false
     /// Lecteur affiché : 0 ou 1.
     @Published private(set) var affiche: Int = 0
 
@@ -131,6 +133,7 @@ final class VLCEngine: NSObject, ObservableObject, VLCMediaPlayerDelegate {
             return
         }
         activateAudioSession()
+        fini = false
         dernierMs = -1
         dernierProgres = Date()
         dernierEssai = Date()
@@ -357,6 +360,7 @@ final class VLCEngine: NSObject, ObservableObject, VLCMediaPlayerDelegate {
         failure = nil
         position = 0
         duration = 0
+        fini = false
     }
 
     func toggle() {
@@ -657,6 +661,7 @@ final class VLCEngine: NSObject, ObservableObject, VLCMediaPlayerDelegate {
                 if estAffiche {
                     self.isPlaying = false
                     self.isBuffering = false
+                    self.fini = true
                 }
             case .error:
                 if estAttente { self.echecBascule(idx); return }
@@ -688,6 +693,7 @@ final class VLCEngine: NSObject, ObservableObject {
     @Published var audioTrackName: String = ""
     @Published var subtitleName: String = "AUCUN"
     @Published var subtitleCount: Int = 0
+    @Published var fini = false
     var affiche: Int = 0
     var isPlaying = false
     var position: Double = 0
