@@ -998,15 +998,16 @@ final class AppModel: ObservableObject {
         if let ordre = catOrder[key], !ordre.isEmpty, ordre.count > 0 {
             var valid = true
             for id in ordre where !list.map({ $0.id }).contains(id) { valid = false }
-            guard valid else { break }
-            var rang: [String: Int] = [:]
-            for (i, id) in ordre.enumerated() { rang[id] = i }
-            let indexed = list.enumerated().map { (idx: $0.offset, g: $0.element) }
-            list = indexed.sorted { a, b in
-                let ra = rang[a.g.id] ?? (ordre.count + a.idx)
-                let rb = rang[b.g.id] ?? (ordre.count + b.idx)
-                return ra < rb
-            }.map { $0.g }
+            if valid {
+                var rang: [String: Int] = [:]
+                for (i, id) in ordre.enumerated() { rang[id] = i }
+                let indexed = list.enumerated().map { (idx: $0.offset, g: $0.element) }
+                list = indexed.sorted { a, b in
+                    let ra = rang[a.g.id] ?? (ordre.count + a.idx)
+                    let rb = rang[b.g.id] ?? (ordre.count + b.idx)
+                    return ra < rb
+                }.map { $0.g }
+            }
         }
         memoAllCatGenres[section] = list
         return list
