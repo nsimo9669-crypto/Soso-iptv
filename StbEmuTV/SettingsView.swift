@@ -30,6 +30,7 @@ struct SettingsView: View {
             Line(id: "reg_hwdec", header: false, title: "Décodage matériel", value: app.settings.hardwareLabel),
             Line(id: "h4", header: true, title: "GÉNÉRAL", value: ""),
             Line(id: "reg_adult", header: false, title: "Filtre anti-adult", value: app.settings.adultLabel),
+            Line(id: "reg_pays", header: false, title: "Filtre de bouquets (pays)", value: app.settings.countryLabel),
             Line(id: "reg_clock", header: false, title: "Horloge à l'écran", value: app.settings.clockLabel),
             Line(id: "apropos", header: false, title: "À propos", value: ""),
             Line(id: "reset", header: false, title: "Réinitialiser les réglages", value: "")

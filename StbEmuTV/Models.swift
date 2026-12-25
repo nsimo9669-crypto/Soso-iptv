@@ -99,6 +99,9 @@ struct AppSettings: Codable, Equatable {
     var osdHide: Int = 5
     /// Affichage de l'horloge en haut à droite.
     var clockShow: Bool = true
+    /// Filtre des bouquets par pays : "all" (tous) ou "fr_ar" (France +
+    /// monde arabe uniquement).
+    var countryFilter: String = "all"
 
     init() {}
 
@@ -115,9 +118,11 @@ struct AppSettings: Codable, Equatable {
         adultFilter = try c.decodeIfPresent(Bool.self, forKey: .adultFilter) ?? false
         osdHide = try c.decodeIfPresent(Int.self, forKey: .osdHide) ?? 5
         clockShow = try c.decodeIfPresent(Bool.self, forKey: .clockShow) ?? true
+        countryFilter = try c.decodeIfPresent(String.self, forKey: .countryFilter) ?? "all"
     }
 
     static let osdChoices: [(String, String)] = [("3", "3"), ("5", "5"), ("7", "7")]
+    static let countryChoices: [(String, String)] = [("all", "TOUS"), ("fr_ar", "FRANCE + ARABE")]
 
     static let audioChoices: [(String, String)] = [
         ("original", "ORIGINALE"), ("fr", "FRANÇAIS"), ("en", "ANGLAIS"), ("ar", "ARABE"), ("es", "ESPAGNOL")
@@ -164,6 +169,7 @@ struct AppSettings: Codable, Equatable {
     var adultLabel: String { adultFilter ? "OUI" : "NON" }
     var osdLabel: String { "\(osdHide)" }
     var clockLabel: String { clockShow ? "AFFICHER" : "MASQUER" }
+    var countryLabel: String { AppSettings.label(AppSettings.countryChoices, countryFilter) }
 }
 
 /// Contenu de la sauvegarde des portails (menu BACKUP).

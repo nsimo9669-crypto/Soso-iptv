@@ -193,6 +193,8 @@ final class AppModel: ObservableObject {
         case "reg_osd":
             settings.osdHide = settings.osdHide == 3 ? 5 : (settings.osdHide == 5 ? 7 : 3)
         case "reg_clock": settings.clockShow.toggle()
+        case "reg_pays":
+            settings.countryFilter = AppSettings.next(AppSettings.countryChoices, settings.countryFilter)
         default: break
         }
         saveSettings()
@@ -917,10 +919,40 @@ final class AppModel: ObservableObject {
         if let data = try? JSONEncoder().encode(catOrder) { d.set(data, forKey: "cats.order") }
     }
 
+    /// Vrai si le bouquet doit rester affiché selon le filtre « pays »
+    /// (France + monde arabe). Toujours vrai quand le filtre est sur TOUS.
+    func paysAutorise(_ titre: String) -> Bool {
+        guard settings.countryFilter != "all" else { return true }
+        let brut = titre.lowercased()
+        // Un titre écrit en arabe passe toujours (world arabe).
+        if brut.unicodeScalars.contains(where: { $0.value >= 0x0600 && $0.value <= 0x06FF }) { return true }
+        let t = brut.folding(options: [.diacriticInsensitive], locale: Locale(identifier: "fr_FR"))
+        let tokens = t.components(separatedBy: CharacterSet.alphanumerics.inverted).filter { !$0.isEmpty }
+        let mots: Set<String> = [
+            // France
+            "france", "francais", "francaise", "french", "fr", "francophone",
+            // Monde arabe : mots-clés + pays
+            "arabe", "arabes", "arab", "arabs", "arabic", "arabia", "arabian", "arabi",
+            "maghreb", "maghrebin", "maroc", "marocain", "marocaine", "morocco",
+            "algerie", "algerien", "algerienne", "algeria", "tunisie", "tunisien", "tunisienne", "tunisia",
+            "libye", "libya", "egypte", "egyptien", "egyptienne", "egypt", "soudan", "sudan",
+            "saoudi", "saoudite", "saudi", "emirats", "emirates", "uae", "dubai", "abudhabi",
+            "qatar", "koweit", "kuwait", "bahrein", "bahrain", "oman", "yemen", "jordanie", "jordan",
+            "liban", "lebanon", "syrie", "syria", "irak", "iraq", "palestine", "palestinien",
+            "mena", "beur", "beur", "cham"
+        ]
+        if tokens.contains(where: { mots.contains($0) }) { return true }
+        // Mots collés dans le titre (ex. « ARABICFHD », « FRANCEONAIR »)
+        for w in mots where w.count >= 4 {
+            if t.contains(w) { return true }
+        }
+        return false
+    }
+
     /// Toutes les catégories d'une section (même masquées), dans l'ordre choisi.
     func allCatGenres(_ section: String) -> [Genre] {
         let key = section == "tv" ? "live" : section
-        var list = visibleGenres(genresFor(section))
+        var list = visibleGenres(genresFor(section)).filter { paysAutorise($0.title) }
         if let ordre = catOrder[key], !ordre.isEmpty {
             var rang: [String: Int] = [:]
             for (i, id) in ordre.enumerated() { rang[id] = i }
