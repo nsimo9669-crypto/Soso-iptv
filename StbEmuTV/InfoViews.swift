@@ -26,6 +26,15 @@ struct InfoView: View {
         .onExitCommand { app.back() }
     }
 
+    /// Ce que l'appareil sait décoder (affiché dans À propos).
+    private func capacites() -> String {
+        let c = CapacitesLecture.detecter()
+        return "Lecteur : AVFoundation (AVPlayer) + repli libVLC — " + c.resolution
+            + " · HEVC Main10 : OUI · AV1 matériel : " + (c.av1 ? "OUI" : "NON")
+            + " · HDR : " + (c.hdr ? "DISPONIBLE" : "NON")
+            + " · Dolby Atmos : si le flux le porte (E-AC-3)"
+    }
+
     private var heading: String {
         switch view {
         case "apropos": return "À propos"
@@ -42,6 +51,7 @@ struct InfoView: View {
                 "Réédition tvOS de l'interface StbEmuTV Pro 4.4.2.",
                 "LIVE avec EPG, VOD, séries, favoris, sources Stalker / Xtream / M3U, réglages audio / image / anti-freeze / anti-adult.",
                 "L'application ne fournit aucun service IPTV : saisissez les identifiants de votre propre source.",
+                capacites(),
             ]
         case "support":
             return [

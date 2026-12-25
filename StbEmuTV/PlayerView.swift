@@ -4,7 +4,7 @@ struct PlayerView: View {
     @EnvironmentObject var app: AppModel
     let item: PlayItem
 
-    @StateObject private var engine = VLCEngine()
+    @StateObject private var engine = Lecteur()
     @State private var channels: [PlayerChannel] = []
     @State private var idx: Int = 0
     @State private var loading: Bool = true
@@ -34,7 +34,7 @@ struct PlayerView: View {
         GeometryReader { geo in
             ZStack {
                 Color.black
-                VLCSurface(engine: engine)
+                SurfaceLecteur(engine: engine)
                     .frame(width: geo.size.width, height: geo.size.height)
 
                 if !errorMsg.isEmpty {

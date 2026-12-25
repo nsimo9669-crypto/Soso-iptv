@@ -2,7 +2,7 @@ import SwiftUI
 
 struct TvView: View {
     @EnvironmentObject var app: AppModel
-    @StateObject private var previewEngine = VLCEngine()
+    @StateObject private var previewEngine = Lecteur()
 
     @State private var mode: Mode = .channels
     @State private var catId: String
@@ -580,14 +580,14 @@ struct CatchupSheet: View {
 /// Aperçu vidéo isolé : seul ce petit écran observe le moteur VLC, donc ses
 /// mises à jour (démarrage, tampon, erreur) ne redessinent pas toute la liste.
 struct PreviewPane: View {
-    @ObservedObject var engine: VLCEngine
+    @ObservedObject var engine: Lecteur
     let active: Bool
 
     var body: some View {
         ZStack {
             Color(hex: 0x061A52)
             if active {
-                VLCSurface(engine: engine)
+                SurfaceLecteur(engine: engine)
                 if !engine.started, let f = engine.failure {
                     Text(f)
                         .font(.system(size: 24, weight: .semibold))
