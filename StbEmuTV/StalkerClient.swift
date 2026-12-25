@@ -300,6 +300,91 @@ final class StalkerClient {
         return (rows, announced)
     }
 
+    /// Même chose que `pagedRows` mais renvoie chaque paquet de pages dès
+    /// qu'il est reçu : l'écran peut afficher les films/séries au fur et à mesure.
+    private func pagedRowsStreaming(type: String, genre: String?, category: String?,
+                                    onRows: (([[String: Any]]) -> Void)?) async -> (rows: [[String: Any]], announced: Int) {
+        let first = await orderedPage(type: type, page: 1, genre: genre, category: category)
+        guard !first.rows.isEmpty else { return ([], first.total) }
+        var rows = first.rows
+        var seen = Set<String>()
+        for e in first.rows { let k = str(e["id"]); if !k.isEmpty { seen.insert(k) } }
+        onRows?(first.rows)
+        let announced = first.total
+        var pageCount = 400
+        if first.total > 0 {
+            let per = first.perPage > 0 ? first.perPage : max(1, first.rows.count)
+            pageCount = min(max(1, Int(ceil(Double(first.total) / Double(per)))), 5000)
+        }
+        var window = 8
+        var page = 2
+        while page <= pageCount {
+            if Task.isCancelled { break }
+            let last = min(page + window - 1, pageCount)
+            let start = Date()
+            let results: [PageResult] = await withTaskGroup(of: PageResult.self) { group in
+                for p in page...last {
+                    group.addTask { await self.orderedPage(type: type, page: p, genre: genre, category: category) }
+                }
+                var out: [PageResult] = []
+                for await r in group { out.append(r) }
+                return out
+            }
+            let elapsed = Date().timeIntervalSince(start)
+            if elapsed > 8 { window = max(1, window / 4) }
+            else if elapsed > 5 && window > 2 { window = max(2, window / 2) }
+            else if elapsed < 1.5 && window < 8 { window += 1 }
+            if results.allSatisfy({ $0.rows.isEmpty }) { break }
+            var added = 0
+            var batch: [[String: Any]] = []
+            for r in results.sorted(by: { $0.page < $1.page }) {
+                for e in r.rows {
+                    let k = str(e["id"])
+                    let key = k.isEmpty ? str(e["cmd"]) : k
+                    if key.isEmpty || seen.contains(key) { continue }
+                    seen.insert(key)
+                    rows.append(e)
+                    batch.append(e)
+                    added += 1
+                }
+            }
+            if !batch.isEmpty { onRows?(batch) }
+            if let ann = results.first(where: { $0.total > 0 && $0.perPage > 0 }) {
+                let needed = Int(ceil(Double(ann.total) / Double(max(1, ann.perPage))))
+                pageCount = min(max(needed, 1), 5000)
+            }
+            if added == 0 { break }
+            page = last + 1
+        }
+        return (rows, announced)
+    }
+
+    private func fallbackGenresStreaming(type: String, genres: [Genre], mode: String,
+                                         ingest: @escaping ([[String: Any]], String) -> Void) async {
+        let ids = genres.map { $0.id }
+        let list = ids.isEmpty ? (1...30).map { "\($0)" } : ids
+        var index = 0
+        let limit = min(list.count, 60)
+        while index < limit {
+            if Task.isCancelled { break }
+            let slice = Array(list[index..<min(index + 6, limit)])
+            let packs: [[[String: Any]]] = await withTaskGroup(of: [[String: Any]].self) { group in
+                for cid in slice {
+                    group.addTask {
+                        var r = await self.pagedRows(type: type, genre: nil, category: cid).rows
+                        if r.isEmpty { r = await self.pagedRows(type: type, genre: cid, category: nil).rows }
+                        return r
+                    }
+                }
+                var out: [[[String: Any]]] = []
+                for await p in group { out.append(p) }
+                return out
+            }
+            for p in packs { ingest(p, mode) }
+            index += slice.count
+        }
+    }
+
     func loadChannels(tvGenres: [Genre]) async -> [TVChannel] {
         await ensureSession()
         var rows: [[String: Any]] = []
@@ -493,18 +578,68 @@ final class StalkerClient {
         return rows
     }
 
-    func loadCatalog(section: String, genres: [Genre], progress: ((Int) -> Void)? = nil) async -> [CatalogItem] {
+    func loadCatalog(section: String, genres: [Genre], progress: ((Int) -> Void)? = nil,
+                     onBatch: (([CatalogItem]) -> Void)? = nil) async -> [CatalogItem] {
         await ensureSession()
-        var rows = await rowsAllGenres(type: section, genres: genres, progress: progress)
+        var seenRows = Set<String>()
+        var seenItems = Set<String>()
+        var result: [CatalogItem] = []
+        var pending: [CatalogItem] = []
+
+        func flush() {
+            if !pending.isEmpty, let cb = onBatch {
+                let b = pending
+                pending = []
+                cb(b)
+            }
+        }
+
+        func ingest(_ rows: [[String: Any]], _ mode: String) {
+            for e in rows {
+                let k = str(e["id"]).isEmpty ? str(e["name"]) : str(e["id"])
+                if k.isEmpty || seenRows.contains(k) { continue }
+                seenRows.insert(k)
+                let isS = Int(num(e["is_series"])) == 1
+                if mode == "vod" && isS { continue }
+                if mode == "seriesFromVod" && !isS { continue }
+                let itemSection = mode == "vod" ? "vod" : "series"
+                guard let it = catalogItem(e, section: itemSection), !seenItems.contains(it.id) else { continue }
+                seenItems.insert(it.id)
+                result.append(it)
+                pending.append(it)
+            }
+            progress?(result.count)
+            flush()
+        }
+
         if section == "vod" {
-            let filtered = rows.filter { Int(num($0["is_series"])) != 1 }
-            return filtered.compactMap { catalogItem($0, section: section) }
+            let main = await pagedRowsStreaming(type: "vod", genre: "*", category: nil) { ingest($0, "vod") }
+            if main.rows.isEmpty {
+                _ = await pagedRowsStreaming(type: "vod", genre: nil, category: "*") { ingest($0, "vod") }
+            }
+            if result.isEmpty || (main.announced > 0 && result.count < main.announced) {
+                await fallbackGenresStreaming(type: "vod", genres: genres, mode: "vod", ingest: ingest)
+            }
+            return result
         }
-        if section == "series" && rows.isEmpty {
-            let vodRows = await rowsAllGenres(type: "vod", genres: [], progress: progress)
-            rows = vodRows.filter { Int(num($0["is_series"])) == 1 }
+
+        let main = await pagedRowsStreaming(type: "series", genre: "*", category: nil) { ingest($0, "series") }
+        if main.rows.isEmpty {
+            _ = await pagedRowsStreaming(type: "series", genre: nil, category: "*") { ingest($0, "series") }
         }
-        return rows.compactMap { catalogItem($0, section: section) }
+        if result.isEmpty || (main.announced > 0 && result.count < main.announced) {
+            await fallbackGenresStreaming(type: "series", genres: genres, mode: "series", ingest: ingest)
+        }
+        if result.isEmpty {
+            let vod = await pagedRowsStreaming(type: "vod", genre: "*", category: nil) { ingest($0, "seriesFromVod") }
+            if vod.rows.isEmpty {
+                _ = await pagedRowsStreaming(type: "vod", genre: nil, category: "*") { ingest($0, "seriesFromVod") }
+            }
+            if result.isEmpty {
+                await fallbackGenresStreaming(type: "vod", genres: [], mode: "seriesFromVod", ingest: ingest)
+            }
+        }
+        return result
     }
 
     // MARK: - Séries : saisons et épisodes

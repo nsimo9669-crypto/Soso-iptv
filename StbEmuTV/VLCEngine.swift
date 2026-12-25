@@ -79,6 +79,13 @@ final class VLCEngine: NSObject, ObservableObject, VLCMediaPlayerDelegate {
         }
     }
 
+    /// Réactive la session audio (retour du plein écran) pour que l'aperçu
+    /// retrouve son son immédiatement.
+    func reactivateAudio() {
+        audioReady = false
+        activateAudioSession()
+    }
+
     func open(url: String, headers: [String: String], live: Bool, settings: AppSettings = AppSettings()) {
         let propre = StreamAddress.normalize(url) ?? url
         guard let address = URL(string: propre) else {

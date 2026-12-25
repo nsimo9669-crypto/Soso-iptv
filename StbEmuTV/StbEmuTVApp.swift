@@ -33,7 +33,7 @@ struct RootView: View {
                     .position(x: 1920 - 108, y: 1080 - 21)
                 if app.loading {
                     ProgressBarView(progress: app.loadProgress, status: app.loadStatus, width: 840)
-                        .position(x: 960, y: 51)
+                        .position(x: 960, y: 30)
                 }
             }
             .frame(width: 1920, height: 1080, alignment: .topLeading)

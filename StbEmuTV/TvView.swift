@@ -122,6 +122,7 @@ struct TvView: View {
             if newValue != nil {
                 stopPreview()
             } else {
+                previewEngine.reactivateAudio()
                 refreshSelection()
             }
         }

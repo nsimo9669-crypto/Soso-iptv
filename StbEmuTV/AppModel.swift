@@ -73,6 +73,8 @@ final class AppModel: ObservableObject {
     private var loadToken = UUID()
     private var loadTask: Task<Void, Never>?
     private var silentRefresh = false
+    private var cachePresentAtStart = false
+    private var cacheWorkItem: DispatchWorkItem?
 
     // Index et mémoires pour une navigation instantanée
     private var channelsIndex: [String: [TVChannel]] = [:]
@@ -403,6 +405,7 @@ final class AppModel: ObservableObject {
         }
 
         let hasCache = CatalogCache.hasCache(sourceId: src.id)
+        cachePresentAtStart = hasCache
         // Au lancement avec un cache déjà là : rien de visible, mise à jour
         // silencieuse en arrière-plan. Barre de chargement seulement à
         // l'ajout, l'activation ou la resynchronisation.
@@ -473,6 +476,20 @@ final class AppModel: ObservableObject {
                 startM3uLoad(src, token)
             }
         }
+    }
+
+    /// Sauvegarde différée pendant un import progressif (au plus une fois
+    /// toutes les 1,5 s) pour ne pas saturer l'écriture disque.
+    private func scheduleCachePersist(_ src: Source, _ token: UUID) {
+        cacheWorkItem?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            DispatchQueue.main.async {
+                guard let self, self.loadToken == token else { return }
+                self.persistCache(src)
+            }
+        }
+        cacheWorkItem = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5, execute: work)
     }
 
     /// Enregistre tout de suite ce qui est déjà chargé (même partiellement) :
@@ -591,6 +608,12 @@ final class AppModel: ObservableObject {
 
                 self.applyProgress(token, "VOD et séries…", 0.42)
 
+                // Premier chargement (aucun cache) : on affiche les films et
+                // séries au fur et à mesure des pages reçues. Avec un cache
+                // déjà affiché : on garde le cache intact jusqu'au remplacement.
+                let streamVod = !self.cachePresentAtStart
+                let streamSeries = !self.cachePresentAtStart
+
                 enum Piece {
                     case vod([CatalogItem])
                     case series([CatalogItem])
@@ -602,6 +625,17 @@ final class AppModel: ObservableObject {
                                 guard self.loadToken == token, !self.silentRefresh else { return }
                                 self.loadStatus = "VOD — \(n) films chargés…"
                             }
+                        }, onBatch: { batch in
+                            guard streamVod, !batch.isEmpty else { return }
+                            DispatchQueue.main.async {
+                                guard self.loadToken == token else { return }
+                                self.vodAll.append(contentsOf: batch)
+                                if !self.silentRefresh {
+                                    self.loadProgress = max(self.loadProgress, 0.48)
+                                    self.loadStatus = "VOD — \(self.vodAll.count) films"
+                                }
+                                self.scheduleCachePersist(src, token)
+                            }
                         }))
                     }
                     group.addTask {
@@ -609,6 +643,17 @@ final class AppModel: ObservableObject {
                             DispatchQueue.main.async {
                                 guard self.loadToken == token, !self.silentRefresh else { return }
                                 self.loadStatus = "SERIE — \(n) séries chargées…"
+                            }
+                        }, onBatch: { batch in
+                            guard streamSeries, !batch.isEmpty else { return }
+                            DispatchQueue.main.async {
+                                guard self.loadToken == token else { return }
+                                self.seriesAll.append(contentsOf: batch)
+                                if !self.silentRefresh {
+                                    self.loadProgress = max(self.loadProgress, 0.56)
+                                    self.loadStatus = "SERIE — \(self.seriesAll.count) séries"
+                                }
+                                self.scheduleCachePersist(src, token)
                             }
                         }))
                     }
