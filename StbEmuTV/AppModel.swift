@@ -995,7 +995,10 @@ final class AppModel: ObservableObject {
         var list = brut.filter { paysAutorise($0.title) }
         // Garde-fou : le filtre pays ne peut jamais vider la liste.
         if list.isEmpty && !brut.isEmpty { list = brut }
-        if let ordre = catOrder[key], !ordre.isEmpty {
+        if let ordre = catOrder[key], !ordre.isEmpty, ordre.count > 0 {
+            var valid = true
+            for id in ordre where !list.map({ $0.id }).contains(id) { valid = false }
+            guard valid else { break }
             var rang: [String: Int] = [:]
             for (i, id) in ordre.enumerated() { rang[id] = i }
             let indexed = list.enumerated().map { (idx: $0.offset, g: $0.element) }
