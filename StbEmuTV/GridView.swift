@@ -60,9 +60,14 @@ struct GridView: View {
         }
         .onAppear {
             clampSelection()
+            app.ensureGrid(sel)
         }
         .onChange(of: app.gridItems.count) { _ in
-            clampSelection()
+            // Les pages suivantes arrivent : on ne déplace pas le curseur, on
+            // prévient seulement le pagineur de ce qui est regardé.
+            app.ensureGrid(sel)
+            if sel >= app.gridItems.count { clampSelection() }
+            detailItem = app.gridItems.indices.contains(sel) ? app.gridItems[sel] : detailItem
         }
     }
 
@@ -73,6 +78,7 @@ struct GridView: View {
     private func clampSelection() {
         let count = items.count
         if count == 0 { sel = 0; detailItem = nil } else { sel = min(max(0, sel), count - 1); detailItem = items[sel] }
+        app.ensureGrid(sel)
     }
 
     private func selectIndex(_ newIndex: Int) {
@@ -80,6 +86,7 @@ struct GridView: View {
         guard count > 0 else { sel = 0; detailItem = nil; return }
         sel = min(max(0, newIndex), count - 1)
         detailItem = items[sel]
+        app.ensureGrid(sel)
     }
 
     private var headerTitle: String {
@@ -91,7 +98,7 @@ struct GridView: View {
     }
 
     private var detailBackground: some View {
-        let d = detailItem ?? items.first
+        let d = (items.indices.contains(sel) ? items[sel] : nil) ?? detailItem ?? items.first
         let c = paletteColors(d?.name ?? "StbEmuTV")
         return LinearGradient(colors: [c[0].opacity(0.0), c[1].opacity(0.82), c[2].opacity(0.9)],
                               startPoint: .leading, endPoint: .trailing)
@@ -215,7 +222,7 @@ struct GridView: View {
     }
 
     private var detailPanel: some View {
-        let d = detailItem ?? items.first
+        let d = (items.indices.contains(sel) ? items[sel] : nil) ?? detailItem ?? items.first
         return VStack(alignment: .leading, spacing: 15) {
             if let d = d {
                 Text(d.name + (d.year != nil ? " (\(String(d.year ?? 0)))" : ""))
@@ -346,13 +353,17 @@ struct GridView: View {
             clampSelection()
         case "sort":
             sortMode = (sortMode + 1) % 3
-            let base = app.gridItems
-            if sortMode == 1 {
-                app.gridItems = base.sorted { $0.name < $1.name }
-            } else if sortMode == 2 {
-                app.gridItems = base.sorted { $0.name > $1.name }
+            if app.gridPaged {
+                app.sortPagedGrid(sortMode)
             } else {
-                app.loadGrid(section: section, catId: favOnly ? "fav" : catId)
+                let base = app.gridItems
+                if sortMode == 1 {
+                    app.gridItems = base.sorted { $0.name < $1.name }
+                } else if sortMode == 2 {
+                    app.gridItems = base.sorted { $0.name > $1.name }
+                } else {
+                    app.loadGrid(section: section, catId: favOnly ? "fav" : catId)
+                }
             }
             sel = 0
             clampSelection()

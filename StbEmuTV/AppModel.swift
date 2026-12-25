@@ -460,6 +460,11 @@ final class AppModel: ObservableObject {
         }
 
         if hasCache {
+            // Stalker : les films et séries ne sont plus téléchargés ni gardés
+            // en bloc (ils viennent page par page à l'ouverture d'une
+            // catégorie). Le cache ne contient donc que le direct et les
+            // catégories : relance quasi instantanée.
+            let pagine = src.kind == .stalker
             CatalogCache.loadAsync(sourceId: src.id) { [weak self] snap in
                 guard let self else { return }
                 guard self.loadToken == token else { return }
@@ -468,13 +473,13 @@ final class AppModel: ObservableObject {
                     self.tvGenres = AppModel.cleanGenres(snap.tvGenres)
                     self.channels = snap.channels
                 }
-                if self.vodAll.isEmpty {
+                if self.vodGenres.isEmpty {
                     self.vodGenres = AppModel.cleanGenres(snap.vodGenres)
-                    self.vodAll = snap.vodAll
+                    if !pagine, self.vodAll.isEmpty { self.vodAll = snap.vodAll }
                 }
-                if self.seriesAll.isEmpty {
+                if self.seriesGenres.isEmpty {
                     self.seriesGenres = AppModel.cleanGenres(snap.seriesGenres)
-                    self.seriesAll = snap.seriesAll
+                    if !pagine, self.seriesAll.isEmpty { self.seriesAll = snap.seriesAll }
                 }
                 self.connected = true
                 if self.connectMessage.isEmpty { self.connectMessage = src.name }
@@ -562,6 +567,8 @@ final class AppModel: ObservableObject {
             self.connectMessage = src.name
             if silent {
                 self.loadStatus = ""
+            } else if src.kind == .stalker {
+                self.loadStatus = "Source prête — LIVE \(self.channels.count) chaînes"
             } else {
                 self.loadStatus = "Source prête — LIVE \(self.channels.count) · VOD \(self.vodAll.count) · SERIE \(self.seriesAll.count)"
             }
@@ -632,96 +639,21 @@ final class AppModel: ObservableObject {
                 guard self.loadToken == token else { return }
                 self.applyGenres(token, tv: tvG, vod: vodG, series: serG)
 
-                // 1) Le direct d'abord : il s'affiche tout de suite, puis films
-                // et séries arrivent en parallèle (méthode Haizer).
-                self.applyProgress(token, "LIVE…", 0.12)
+                // Synchronisation instantanée, comme STBEmu / Haizer : le
+                // direct arrive en UN appel (`get_all_channels`) et il est
+                // gardé en cache. Les films et séries ne sont plus parcourus
+                // ici : le portail les rend page par page quand on ouvre une
+                // catégorie (27 000 films = près de 2 000 pages, des heures
+                // d'import et un portail saturé).
+                self.applyProgress(token, "LIVE…", 0.30)
                 DispatchQueue.main.async {
                     guard self.loadToken == token else { return }
                     if !chs.isEmpty || self.channels.isEmpty { self.channels = chs }
                     if !self.silentRefresh {
-                        self.loadProgress = max(self.loadProgress, 0.38)
+                        self.loadProgress = max(self.loadProgress, 0.90)
                         self.loadStatus = "LIVE — \(self.channels.count) chaînes"
                     }
                     self.persistCache(src)
-                }
-
-                self.applyProgress(token, "VOD et séries…", 0.42)
-
-                // Premier chargement (aucun cache) : on affiche les films et
-                // séries au fur et à mesure des pages reçues. Avec un cache
-                // déjà affiché : on garde le cache intact jusqu'au remplacement.
-                let cacheAuDepart = self.cachePresentAtStart
-                let streamVod = !cacheAuDepart
-                let streamSeries = !cacheAuDepart
-
-                enum Piece {
-                    case vod([CatalogItem])
-                    case series([CatalogItem])
-                }
-                await withTaskGroup(of: Piece.self) { group in
-                    group.addTask {
-                        .vod(await c.loadCatalog(section: "vod", genres: vodG, progress: { n in
-                            DispatchQueue.main.async {
-                                guard self.loadToken == token, !self.silentRefresh else { return }
-                                self.loadStatus = "VOD — \(n) films chargés…"
-                            }
-                        }, onBatch: { batch in
-                            guard streamVod, !batch.isEmpty else { return }
-                            DispatchQueue.main.async {
-                                guard self.loadToken == token else { return }
-                                self.vodAll.append(contentsOf: batch)
-                                if !self.silentRefresh {
-                                    self.loadProgress = max(self.loadProgress, 0.48)
-                                    self.loadStatus = "VOD — \(self.vodAll.count) films"
-                                }
-                                self.scheduleCachePersist(src, token)
-                            }
-                        }))
-                    }
-                    group.addTask {
-                        .series(await c.loadCatalog(section: "series", genres: serG, progress: { n in
-                            DispatchQueue.main.async {
-                                guard self.loadToken == token, !self.silentRefresh else { return }
-                                self.loadStatus = "SERIE — \(n) séries chargées…"
-                            }
-                        }, onBatch: { batch in
-                            guard streamSeries, !batch.isEmpty else { return }
-                            DispatchQueue.main.async {
-                                guard self.loadToken == token else { return }
-                                self.seriesAll.append(contentsOf: batch)
-                                if !self.silentRefresh {
-                                    self.loadProgress = max(self.loadProgress, 0.56)
-                                    self.loadStatus = "SERIE — \(self.seriesAll.count) séries"
-                                }
-                                self.scheduleCachePersist(src, token)
-                            }
-                        }))
-                    }
-                    for await piece in group {
-                        if self.loadToken != token { group.cancelAll(); return }
-                        switch piece {
-                        case .vod(let vods):
-                            DispatchQueue.main.async {
-                                guard self.loadToken == token else { return }
-                                if !vods.isEmpty || self.vodAll.isEmpty { self.vodAll = vods }
-                                if !self.silentRefresh {
-                                    self.loadProgress = max(self.loadProgress, 0.70)
-                                    self.loadStatus = "VOD — \(self.vodAll.count) films"
-                                }
-                                self.persistCache(src)
-                            }
-                        case .series(let sers):
-                            DispatchQueue.main.async {
-                                guard self.loadToken == token else { return }
-                                if !sers.isEmpty || self.seriesAll.isEmpty { self.seriesAll = sers }
-                                if !self.silentRefresh {
-                                    self.loadProgress = max(self.loadProgress, 0.92)
-                                    self.loadStatus = "SERIE — \(self.seriesAll.count) séries"
-                                }
-                                self.persistCache(src)
-                            }
-                        }
-                    }
                 }
                 guard self.loadToken == token else { return }
                 self.finishLoad(token, src: src)
@@ -1095,19 +1027,234 @@ final class AppModel: ObservableObject {
         return all
     }
 
+    // MARK: - Grille films / séries paginée (Stalker, page par page)
+
+    /// Vrai quand la grille affichée est chargée page par page depuis le
+    /// portail : `gridItems` grandit au fil des pages et `gridTotal` est le
+    /// total annoncé par le portail (compteur « 13 / 27148 »).
+    @Published var gridPaged: Bool = false
+    private var pagedSection = "vod"
+    private var pagedGenre = "*"
+    private var pagedSearch = ""
+    private var pagedTotal = 0
+    private var pagedPerPage = 0
+    private var pagedNext = 1
+    private var pagedWanted = 0
+    private var pagedLoading = false
+    private var pagedComplet = false
+    private var pagedSort = 0
+    private var pagedToken = UUID()
+    private var searchToken = UUID()
+
+    private func canPage(section: String, catId: String) -> Bool {
+        guard stalker != nil, !isDemo, section == "vod" || section == "series" else { return false }
+        return catId != "fav" && !catId.hasPrefix("@")
+    }
+
+    private func stopPaged() {
+        pagedToken = UUID()
+        pagedLoading = false
+        pagedNext = 1
+        pagedWanted = 0
+        pagedTotal = 0
+        pagedPerPage = 0
+        pagedComplet = false
+        gridPaged = false
+    }
+
+    /// Ouvre une grille paginée : la page 1 part du disque (affichage
+    /// instantané) puis est rafraîchie par le portail ; les pages suivantes
+    /// arrivent au fur et à mesure du défilement.
+    private func beginPagedGrid(section: String, catId: String, search: String = "") {
+        stopPaged()
+        let token = UUID()
+        pagedToken = token
+        pagedSection = section
+        pagedGenre = catId.isEmpty ? "*" : catId
+        pagedSearch = search
+        pagedSort = 0
+        gridPaged = true
+        gridItems = []
+        gridTotal = 0
+        detail = nil
+        if let box = CatalogCache.loadPage(sourceId: activeSourceId, section: section,
+                                           genre: pagedGenre, page: 1) {
+            pagedTotal = box.total
+            pagedPerPage = box.perPage
+            gridItems = box.items
+            gridTotal = max(box.total, box.items.count)
+            detail = gridItems.first
+        }
+        demanderPage(1, token: token)
+    }
+
+    /// Appelé par la grille à chaque déplacement du curseur : demande la page
+    /// du titre visé si elle manque et précharge la suite.
+    func ensureGrid(_ index: Int) {
+        guard gridPaged, !pagedComplet else { return }
+        if pagedTotal > 0, gridItems.count >= pagedTotal { pagedComplet = true; return }
+        let per = max(1, pagedPerPage)
+        if pagedPerPage > 0, index >= gridItems.count {
+            demanderPage(index / per + 1, token: pagedToken)
+        }
+        if index >= gridItems.count - 8 {
+            demanderPage(pagedNext, token: pagedToken)
+            demanderPage(pagedNext + 1, token: pagedToken)
+        }
+    }
+
+    private func demanderPage(_ page: Int, token: UUID) {
+        guard token == pagedToken, !pagedComplet, page >= 1 else { return }
+        if pagedPerPage > 0, pagedTotal > 0 {
+            let maxPage = Int(ceil(Double(pagedTotal) / Double(pagedPerPage)))
+            guard page <= max(1, maxPage) else { return }
+        } else if pagedPerPage == 0 && page != 1 {
+            return
+        }
+        if page < pagedNext { return }
+        if page > pagedWanted { pagedWanted = page }
+        chargerPage(token)
+    }
+
+    private func chargerPage(_ token: UUID) {
+        guard !pagedLoading, token == pagedToken else { return }
+        guard pagedWanted >= pagedNext, let client = stalker else { return }
+        let page = pagedNext
+        let section = pagedSection
+        let genre = pagedGenre
+        let search = pagedSearch
+        pagedLoading = true
+        Task { [weak self] in
+            let res = await client.catalogPage(section: section, genre: genre, page: page, search: search)
+            DispatchQueue.main.async {
+                guard let self, token == self.pagedToken else { return }
+                self.pagedLoading = false
+                if res.items.isEmpty && res.total == 0 {
+                    // Page muette : portail occupé (on réessaiera) ou fin de
+                    // liste quand le portail n'annonce pas de total.
+                    self.pagedWanted = page - 1
+                    if page > 1 { self.pagedComplet = true }
+                    return
+                }
+                if res.total > 0 { self.pagedTotal = res.total }
+                if res.perPage > 0 { self.pagedPerPage = res.perPage }
+                if self.pagedPerPage <= 0 { self.pagedPerPage = max(res.items.count, 1) }
+                let base = (page - 1) * self.pagedPerPage
+                if base <= self.gridItems.count {
+                    if base < self.gridItems.count {
+                        self.gridItems.removeLast(self.gridItems.count - base)
+                    }
+                    self.gridItems.append(contentsOf: res.items)
+                }
+                if self.pagedSort == 1 { self.gridItems.sort { $0.name < $1.name } }
+                else if self.pagedSort == 2 { self.gridItems.sort { $0.name > $1.name } }
+                let total = max(self.pagedTotal, self.gridItems.count)
+                if self.gridTotal != total { self.gridTotal = total }
+                if self.detail == nil { self.detail = self.gridItems.first }
+                self.pagedNext = page + 1
+                CatalogCache.savePage(sourceId: self.activeSourceId, section: section, genre: genre,
+                                      page: page,
+                                      box: CachedPage(savedAt: Date().timeIntervalSince1970,
+                                                      total: self.pagedTotal,
+                                                      perPage: self.pagedPerPage,
+                                                      items: res.items))
+                if self.pagedTotal > 0, self.gridItems.count >= self.pagedTotal {
+                    self.pagedComplet = true
+                } else {
+                    self.chargerPage(token)
+                }
+            }
+        }
+    }
+
+    /// Tri de la grille paginée : ordre du portail (0), A→Z (1), Z→A (2).
+    func sortPagedGrid(_ mode: Int) {
+        guard gridPaged else { return }
+        if mode == 0 {
+            let section = pagedSection
+            let genre = pagedGenre
+            beginPagedGrid(section: section, catId: genre)
+            return
+        }
+        pagedSort = mode
+        if mode == 1 { gridItems.sort { $0.name < $1.name } }
+        else if mode == 2 { gridItems.sort { $0.name > $1.name } }
+    }
+
+    /// VOD / séries Stalker « Ajoutés aujourd'hui / hier / 7 jours » : le
+    /// portail rend les titres du plus récent au plus ancien (`sortby=added`),
+    /// on parcourt donc les premières pages jusqu'à sortir de la fenêtre.
+    private func beginDateGrid(section: String, catId: String) {
+        stopPaged()
+        let token = UUID()
+        pagedToken = token
+        gridPaged = false
+        gridItems = []
+        gridTotal = 0
+        detail = nil
+        let client = stalker
+        Task { [weak self] in
+            let cal = Calendar.current
+            let now = Date()
+            let debutJour = cal.startOfDay(for: now)
+            let debutHier = cal.date(byAdding: .day, value: -1, to: debutJour) ?? debutJour
+            let debutSemaine = cal.date(byAdding: .day, value: -6, to: debutJour) ?? debutJour
+            var out: [CatalogItem] = []
+            var vus = Set<String>()
+            var page = 1
+            while page <= 40, let c = client {
+                if Task.isCancelled { break }
+                let res = await c.catalogPage(section: section, genre: "*", page: page)
+                if res.items.isEmpty { break }
+                var encoreDansLaFenetre = false
+                for it in res.items {
+                    guard let a = it.added else { continue }
+                    let d = Date(timeIntervalSince1970: TimeInterval(a))
+                    let dans: Bool
+                    switch catId {
+                    case "@today": dans = d >= debutJour
+                    case "@yesterday": dans = d >= debutHier && d < debutJour
+                    default: dans = d >= debutSemaine
+                    }
+                    if d >= debutSemaine { encoreDansLaFenetre = true }
+                    if dans, !vus.contains(it.id) { vus.insert(it.id); out.append(it) }
+                }
+                DispatchQueue.main.async {
+                    guard let self, token == self.pagedToken else { return }
+                    self.gridItems = out
+                    self.gridTotal = out.count
+                    if self.detail == nil { self.detail = out.first }
+                }
+                if !encoreDansLaFenetre { break }
+                if res.total > 0, res.perPage > 0, page * res.perPage >= res.total { break }
+                page += 1
+            }
+        }
+    }
+
+    private func prepareGrid(section: String, catId: String) {
+        if canPage(section: section, catId: catId) {
+            beginPagedGrid(section: section, catId: catId)
+        } else if !isDemo, stalker != nil, section == "vod" || section == "series",
+                  catId.hasPrefix("@") {
+            beginDateGrid(section: section, catId: catId)
+        } else {
+            stopPaged()
+            gridItems = itemsFor(section: section, catId: catId)
+            gridTotal = gridItems.count
+            detail = gridItems.first
+        }
+    }
+
     func openGrid(section: String, catId: String, title: String) {
         gridSection = section
         gridTitle = title
-        gridItems = itemsFor(section: section, catId: catId)
-        gridTotal = gridItems.count
-        detail = gridItems.first
+        prepareGrid(section: section, catId: catId)
         go(.grid(section: section, catId: catId, title: title))
     }
 
     func loadGrid(section: String, catId: String) {
-        gridItems = itemsFor(section: section, catId: catId)
-        gridTotal = gridItems.count
-        detail = gridItems.first
+        prepareGrid(section: section, catId: catId)
     }
 
     func selectItem(_ item: CatalogItem) {
@@ -1150,6 +1297,30 @@ final class AppModel: ObservableObject {
             return
         }
         let all = section == "vod" ? vodAll : seriesAll
+        if all.isEmpty, let client = stalker, !isDemo {
+            // Films / séries Stalker : la recherche se fait côté portail
+            // (get_ordered_list&search=), le catalogue n'étant plus
+            // téléchargé en entier.
+            let token = UUID()
+            searchToken = token
+            let sec = section == "series" ? "series" : "vod"
+            Task { [weak self] in
+                var out: [CatalogItem] = []
+                var vus = Set<String>()
+                for page in 1...4 {
+                    if Task.isCancelled { break }
+                    let res = await client.catalogPage(section: sec, genre: "*", page: page, search: q)
+                    if res.items.isEmpty { break }
+                    for it in res.items where !vus.contains(it.id) { vus.insert(it.id); out.append(it) }
+                    if res.total > 0, res.perPage > 0, page * res.perPage >= res.total { break }
+                }
+                DispatchQueue.main.async {
+                    guard let self, token == self.searchToken else { return }
+                    self.searchResults = Array(out.prefix(100))
+                }
+            }
+            return
+        }
         searchResults = Array(all.filter { $0.name.lowercased().contains(q) }.prefix(80))
     }
 

@@ -695,6 +695,106 @@ final class StalkerClient {
         return result
     }
 
+    // MARK: - Catalogue VOD / séries page par page (comme STBEmu)
+
+    struct CatalogPage {
+        var items: [CatalogItem] = []
+        var total: Int = 0
+        var perPage: Int = 0
+    }
+
+    /// Variante de requête qui a répondu pour un couple type|genre : certains
+    /// portails n'acceptent que `genre`, d'autres que `category`, d'autres
+    /// refusent `genre=*`. On la mémorise pour ne pas refaire les essais à
+    /// chaque page.
+    private var pagedVariants: [String: Int] = [:]
+
+    /// Une page de `get_ordered_list` pour les films ou les séries : c'est le
+    /// portail qui pagine (souvent 14 titres par page) et on ne demande QUE
+    /// les pages regardées. Télécharger les 27 000 films au moment de l'import
+    /// prenait des heures et saturait le portail.
+    func catalogPage(section: String, genre: String, page: Int, search: String = "") async -> CatalogPage {
+        await ensureSession()
+        let type = section == "series" ? "series" : "vod"
+        let base: [String: String] = [
+            "type": type, "action": "get_ordered_list", "p": "\(page)",
+            "sortby": "added", "movie_id": "0", "season_id": "0", "episode_id": "0",
+            "fav": "0", "hd": "0", "not_ended": "0"
+        ]
+        var essais: [[String: String]] = []
+        if genre.isEmpty {
+            essais = [base]
+        } else if genre == "*" {
+            var a = base; a["genre"] = "*"; a["category"] = "*"
+            var b = base; b["genre"] = "*"
+            var c = base; c["category"] = "*"
+            essais = [a, b, c, base]
+        } else {
+            var a = base; a["genre"] = genre; a["category"] = genre
+            var b = base; b["category"] = genre
+            var c = base; c["genre"] = genre
+            essais = [a, b, c]
+        }
+        if !search.isEmpty {
+            essais = essais.map { e in
+                var v = e
+                v["search"] = search
+                return v
+            }
+        }
+
+        func extraire(_ js: Any?) -> CatalogPage {
+            var out = CatalogPage()
+            guard let js else { return out }
+            let d = dict(js)
+            out.total = Int(num(d["total_items"]))
+            out.perPage = Int(num(d["max_page_items"]))
+            var vus = Set<String>()
+            for e in rowsFrom(js) {
+                let isS = Int(num(e["is_series"])) == 1
+                if type == "vod" && isS { continue }
+                guard let it = catalogItem(e, section: section), !vus.contains(it.id) else { continue }
+                vus.insert(it.id)
+                out.items.append(it)
+            }
+            return out
+        }
+
+        let cle = "\(type)|\(genre)|\(search.isEmpty ? "0" : "1")"
+        var ordre: [Int]
+        if let connu = pagedVariants[cle], connu < essais.count {
+            ordre = [connu] + (0..<essais.count).filter { $0 != connu }
+        } else {
+            ordre = Array(0..<essais.count)
+        }
+        var resultat = CatalogPage()
+        for (rang, i) in ordre.enumerated() {
+            if Task.isCancelled { break }
+            let res = extraire(await call(essais[i]))
+            if !res.items.isEmpty || res.total > 0 {
+                resultat = res
+                pagedVariants[cle] = i
+                break
+            }
+            // Une page suivante vide ne relance pas les variantes : seule la
+            // première page sert à découvrir le bon paramètre.
+            if page > 1 && rang == 0 { break }
+        }
+        // Séries : certains portails ignorent sortby=added et ne rendent rien.
+        if resultat.items.isEmpty, page == 1, type == "series", search.isEmpty {
+            for i in 0..<essais.count {
+                var v = essais[i]
+                v["sortby"] = "number"
+                let res = extraire(await call(v))
+                if !res.items.isEmpty || res.total > 0 {
+                    resultat = res
+                    break
+                }
+            }
+        }
+        return resultat
+    }
+
     // MARK: - Séries : saisons et épisodes
 
     func seriesInfo(_ item: CatalogItem) async -> CatalogItem {
