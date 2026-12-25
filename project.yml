@@ -22,8 +22,8 @@ targets:
       path: StbEmuTV/Info.plist
       properties:
         CFBundleDisplayName: StbEmuTV
-        CFBundleShortVersionString: "2.0"
-        CFBundleVersion: "15"
+        CFBundleShortVersionString: "2.1"
+        CFBundleVersion: "16"
         UIUserInterfaceStyle: Dark
         UIRequiredDeviceCapabilities:
           - arm64

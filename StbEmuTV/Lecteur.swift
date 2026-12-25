@@ -45,6 +45,8 @@ final class Lecteur: NSObject, ObservableObject {
     @Published var subtitleCount: Int = 0
     /// Lecture arrivée au bout (film / épisode) — base de l'enchaînement auto.
     @Published var ended = false
+    /// Compteur de démarrages réels du flux (AVPlayer ou libVLC).
+    @Published var demarrage = 0
 
     /// Liens frais pour la relance automatique (fournis par l'application).
     var resolveFresh: (() async -> ResolvedStream?)?
@@ -128,6 +130,10 @@ final class Lecteur: NSObject, ObservableObject {
         vlc.$fini.receive(on: RunLoop.main).sink { [weak self] v in
             guard let self, !self.utiliseAV else { return }
             if self.ended != v { self.ended = v }
+        }.store(in: &pont)
+        vlc.$demarrage.receive(on: RunLoop.main).sink { [weak self] v in
+            guard let self, !self.utiliseAV else { return }
+            if self.demarrage != v { self.demarrage = v }
         }.store(in: &pont)
     }
 
@@ -319,6 +325,7 @@ final class Lecteur: NSObject, ObservableObject {
         if statut == .playing {
             if !started {
                 started = true
+                demarrage += 1
                 isBuffering = false
                 failure = nil
                 dernierTemps = temps.isFinite ? temps : -1

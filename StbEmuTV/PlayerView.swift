@@ -57,6 +57,12 @@ struct PlayerView: View {
     /// Dernière chaîne regardée (touche « chaîne précédente » du menu).
     @State private var chainePrecedente: Int? = nil
     private let compterAvantSuite = 10
+    // Chaîne qui ne démarre pas : rond de chargement et nouvel essai chaque seconde.
+    @State private var montreRond = false
+    @State private var essaisSansSucces = 0
+    @State private var demarrageVu = 0
+    @State private var dernierOuverture = Date.distantPast
+    @State private var relanceBoucle: Task<Void, Never>? = nil
 
     private struct MenuOption {
         let id: String
@@ -70,6 +76,11 @@ struct PlayerView: View {
                 Color.black
                 SurfaceLecteur(engine: engine)
                     .frame(width: geo.size.width, height: geo.size.height)
+
+                if montreRond && errorMsg.isEmpty && !repriseDialog && nextEnAttente == nil {
+                    RondChargement()
+                        .transition(.opacity)
+                }
 
                 if !errorMsg.isEmpty {
                     VStack(spacing: 10) {
@@ -130,6 +141,7 @@ struct PlayerView: View {
             start()
             startAutoSave()
             startEndWatcher()
+            demarrerBoucleRelance()
             // Relance automatique du moteur : il redemande un lien frais à
             // chaque tentative tant que la chaîne ne joue pas.
             engine.resolveFresh = { await resoudreFrais() }
@@ -140,6 +152,7 @@ struct PlayerView: View {
             osdTask?.cancel()
             nextTask?.cancel()
             endTask?.cancel()
+            relanceBoucle?.cancel()
             engine.stop()
             engine.detachDrawable()
         }
@@ -147,14 +160,23 @@ struct PlayerView: View {
             if started {
                 loading = false
                 errorMsg = ""
+                if montreRond { withAnimation(.easeOut(duration: 0.2)) { montreRond = false } }
                 if let r = pendingResume {
                     pendingResume = nil
                     engine.seek(to: r)
                 }
             }
         }
+        .onReceive(engine.$demarrage) { _ in
+            if engine.demarrage != demarrageVu {
+                essaisSansSucces = 0
+                if montreRond { withAnimation(.easeOut(duration: 0.2)) { montreRond = false } }
+            }
+        }
         .onReceive(engine.$failure) { f in
-            if let f = f, !engine.started {
+            // Direct : jamais de message d'erreur, la boucle de relance réessaie
+            // chaque seconde. VOD / épisode : message conservé.
+            if let f = f, !engine.started, channels.isEmpty {
                 loading = false
                 errorMsg = f
             }
@@ -767,6 +789,10 @@ struct PlayerView: View {
         osdSub = ch.subtitle
         loading = true
         errorMsg = ""
+        demarrageVu = engine.demarrage
+        essaisSansSucces = 0
+        dernierOuverture = Date()
+        if montreRond { withAnimation(.easeOut(duration: 0.2)) { montreRond = false } }
         let requested = idx
         let req = UUID()
         requestId = req
@@ -782,22 +808,14 @@ struct PlayerView: View {
             DispatchQueue.main.async {
                 guard requested == self.idx, self.requestId == req else { return }
                 guard let s = stream else {
-                    self.essaisResolution += 1
-                    if self.essaisResolution > 4 {
-                        // Secours borné : après 4 essais on arrête (pas de boucle).
-                        self.loading = false
-                        self.engine.stop()
-                        self.errorMsg = "Chaîne indisponible pour le moment : " + ch.title
-                        return
-                    }
+                    // Pas de lien pour l'instant : la boucle de relance réessaie
+                    // chaque seconde (aucun message d'erreur à l'écran).
                     self.loading = false
-                    self.engine.stop()
-                    self.errorMsg = "Chaîne indisponible pour l'instant : " + ch.title
-                    self.relancerPlusTard(2.5, req)
                     return
                 }
                 self.essaisResolution = 0
                 self.engine.open(url: s.url, headers: s.headers, live: true, settings: self.app.settings)
+                self.dernierOuverture = Date()
                 self.armTimeout(req)
                 self.prefetchNeighbours()
             }
@@ -820,7 +838,9 @@ struct PlayerView: View {
             await MainActor.run {
                 guard self.requestId == req, self.loading, !self.engine.started else { return }
                 self.loading = false
-                self.errorMsg = self.engine.failure ?? "Impossible de lire ce flux."
+                if self.channels.isEmpty {
+                    self.errorMsg = self.engine.failure ?? "Impossible de lire ce flux."
+                }
             }
         }
     }
@@ -918,6 +938,7 @@ struct PlayerView: View {
         osdTask?.cancel()
         nextTask?.cancel()
         endTask?.cancel()
+        relanceBoucle?.cancel()
         engine.stop()
         engine.detachDrawable()
         // Fermer par l'état (la feuille plein écran est pilotée par app.player) :
@@ -934,6 +955,56 @@ struct PlayerView: View {
                 try? await Task.sleep(nanoseconds: 5_000_000_000)
                 if Task.isCancelled { break }
                 await MainActor.run { self.persistPosition() }
+            }
+        }
+    }
+
+    // MARK: - Chaîne qui ne démarre pas (nouvel essai chaque seconde + rond)
+
+    private func demarrerBoucleRelance() {
+        relanceBoucle?.cancel()
+        relanceBoucle = Task {
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                if Task.isCancelled { return }
+                await MainActor.run { self.tenterRelance() }
+            }
+        }
+    }
+
+    /// Direct uniquement : tant que l'image de la chaîne demandée n'est pas
+    /// partie, on retente toutes les secondes. Le rond n'apparaît qu'après
+    /// deux échecs et disparaît dès que ça marche.
+    private func tenterRelance() {
+        guard app.player != nil, !repriseDialog, !channels.isEmpty else { return }
+        guard idx >= 0, idx < channels.count else { return }
+        if engine.demarrage != demarrageVu {
+            essaisSansSucces = 0
+            if montreRond { withAnimation(.easeOut(duration: 0.2)) { montreRond = false } }
+            return
+        }
+        guard Date().timeIntervalSince(dernierOuverture) >= 0.9 else { return }
+        essaisSansSucces += 1
+        if essaisSansSucces >= 2, !montreRond {
+            withAnimation(.easeOut(duration: 0.25)) { montreRond = true }
+        }
+        let ch = channels[idx]
+        let payload = CatalogItem(id: ch.id, name: ch.title, cmd: ch.cmd)
+        let forcer = essaisSansSucces % 2 == 0
+        let req = UUID()
+        requestId = req
+        dernierOuverture = Date()
+        Task {
+            let stream = await app.resolveStream(section: ch.section, item: payload, force: forcer)
+            DispatchQueue.main.async {
+                guard self.requestId == req, self.app.player != nil else { return }
+                guard self.idx >= 0, self.idx < self.channels.count,
+                      self.channels[self.idx].id == ch.id else { return }
+                guard self.engine.demarrage == self.demarrageVu else { return }
+                if let s = stream {
+                    self.engine.open(url: s.url, headers: s.headers, live: true, settings: self.app.settings)
+                    self.dernierOuverture = Date()
+                }
             }
         }
     }
@@ -1076,5 +1147,39 @@ struct PlayerView: View {
         .padding(40)
         .background(RoundedRectangle(cornerRadius: 22).fill(Color.black.opacity(0.86)))
         .overlay(RoundedRectangle(cornerRadius: 22).stroke(Color.white.opacity(0.18), lineWidth: 1))
+    }
+}
+
+/// Rond de chargement : anneau lumineux qui tourne doucement, affiché
+/// uniquement quand la chaîne ne démarre pas.
+struct RondChargement: View {
+    var taille: CGFloat = 86
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { context in
+            let secondes: Double = context.date.timeIntervalSinceReferenceDate
+            let cycle: Double = 1.15
+            let fraction: Double = (secondes.truncatingRemainder(dividingBy: cycle)) / cycle
+            let angle: Double = fraction * 360.0
+            ZStack {
+                Circle()
+                    .stroke(Color.white.opacity(0.14), lineWidth: 7)
+                Circle()
+                    .trim(from: 0.0, to: 0.32)
+                    .stroke(
+                        AngularGradient(colors: [Color(hex: 0x38BDF8), Color(hex: 0x7CE0FF), Color(hex: 0x38BDF8).opacity(0.05)],
+                                        center: .center,
+                                        startAngle: .degrees(0),
+                                        endAngle: .degrees(200)),
+                        style: StrokeStyle(lineWidth: 7, lineCap: .round)
+                    )
+                    .rotationEffect(.degrees(angle))
+            }
+            .frame(width: taille, height: taille)
+            .padding(24)
+            .background(Circle().fill(Color.black.opacity(0.42)))
+            .overlay(Circle().stroke(Color.white.opacity(0.10), lineWidth: 1))
+            .shadow(color: Color.black.opacity(0.55), radius: 18, x: 0, y: 6)
+        }
     }
 }

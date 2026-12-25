@@ -36,6 +36,8 @@ final class VLCEngine: NSObject, ObservableObject, VLCMediaPlayerDelegate {
     @Published var subtitleCount: Int = 0
     /// Lecture arrivée au bout (VOD / épisode) : sert à l'enchaînement auto.
     @Published var fini = false
+    /// Compteur de démarrages réels du flux (chaque fois qu'une image part).
+    @Published var demarrage = 0
     /// Lecteur affiché : 0 ou 1.
     @Published private(set) var affiche: Int = 0
 
@@ -236,6 +238,7 @@ final class VLCEngine: NSObject, ObservableObject, VLCMediaPlayerDelegate {
         enAttente = nil
         if idx != affiche { affiche = idx }
         started = true
+        demarrage += 1
         isPlaying = true
         isBuffering = false
         failure = nil
@@ -545,6 +548,7 @@ final class VLCEngine: NSObject, ObservableObject, VLCMediaPlayerDelegate {
         if playing {
             if !started {
                 started = true
+                demarrage += 1
                 isBuffering = false
                 failure = nil
                 dernierMs = -1
@@ -618,6 +622,7 @@ final class VLCEngine: NSObject, ObservableObject, VLCMediaPlayerDelegate {
             }
             if !self.started, p.isPlaying {
                 self.started = true
+                self.demarrage += 1
                 self.isBuffering = false
                 self.failure = nil
                 self.dernierMs = -1
@@ -642,6 +647,7 @@ final class VLCEngine: NSObject, ObservableObject, VLCMediaPlayerDelegate {
             case .playing:
                 if estAttente { self.basculer(sur: idx); return }
                 guard estAffiche else { return }
+                if !self.isPlaying { self.demarrage += 1 }
                 self.isPlaying = true
                 self.isBuffering = false
                 if !self.started {
@@ -694,6 +700,7 @@ final class VLCEngine: NSObject, ObservableObject {
     @Published var subtitleName: String = "AUCUN"
     @Published var subtitleCount: Int = 0
     @Published var fini = false
+    @Published var demarrage = 0
     var affiche: Int = 0
     var isPlaying = false
     var position: Double = 0
