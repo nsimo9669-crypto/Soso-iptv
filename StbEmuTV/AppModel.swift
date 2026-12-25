@@ -106,6 +106,7 @@ final class AppModel: ObservableObject {
         set { clientsLock.lock(); _demoActif = newValue; clientsLock.unlock() }
     }
     private var epgCache: [String: [EPGProgram]] = [:]
+    private var epgPending = Set<String>()
     private var epgLastFetch: [String: Date] = [:]
     private var epgAttempts: [String: Int] = [:]
 
