@@ -68,7 +68,6 @@ struct PlayerView: View {
                           onSelect: activateSelected,
                           onMove: { dir in
                               handle(dir)
-                              son.toggle()
                           })
         .onPlayPauseCommand { engine.toggle() }
         .onExitCommand {

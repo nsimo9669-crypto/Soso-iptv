@@ -55,12 +55,21 @@ struct GridView: View {
                 if let i = items.firstIndex(where: { $0.id == item.id }) {
                     sel = i
                     detailItem = item
+                    app.ensureGrid(sel)
+                } else {
+                    // Grille paginée : le titre trouvé côté portail n'est pas
+                    // encore dans les pages chargées — on l'ouvre directement.
+                    detailItem = item
+                    openItem(item)
                 }
             }
         }
         .onAppear {
             clampSelection()
             app.ensureGrid(sel)
+        }
+        .onChange(of: app.player?.id) { nouveau in
+            if nouveau == nil { son.toggle() }
         }
         .onChange(of: app.gridItems.count) { _ in
             // Les pages suivantes arrivent : on ne déplace pas le curseur, on
@@ -285,7 +294,6 @@ struct GridView: View {
     }
 
     private func move(_ dir: MoveCommandDirection) {
-        son.toggle()
         let toolCount = tools.count
         let count = items.count
         switch dir {

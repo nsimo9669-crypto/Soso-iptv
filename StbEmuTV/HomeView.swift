@@ -142,7 +142,6 @@ struct HomeView: View {
     // MARK: navigation télécommande
 
     private func move(_ dir: MoveCommandDirection) {
-        son.toggle()
         let count = rows.count
         switch dir {
         case .left:

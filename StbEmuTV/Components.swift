@@ -198,7 +198,16 @@ struct NavigationSonore: ViewModifier {
     }
 
     private func armer() {
-        DispatchQueue.main.async { zone = .centre }
+        DispatchQueue.main.async {
+            if zone != .centre {
+                zone = .centre
+            } else {
+                // Même valeur : on la repose pour que le focus revienne
+                // réellement au centre après une feuille ou un lecteur fermé.
+                zone = nil
+                DispatchQueue.main.async { zone = .centre }
+            }
+        }
     }
 }
 

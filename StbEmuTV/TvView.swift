@@ -113,6 +113,9 @@ struct TvView: View {
             } else {
                 previewEngine.reactivateAudio()
                 refreshSelection()
+                // Retour du lecteur plein écran : on remet le focus sur la
+                // navigation (sinon les flèches restent sans effet).
+                son.toggle()
             }
         }
     }
@@ -397,7 +400,6 @@ struct TvView: View {
     }
 
     private func move(_ dir: MoveCommandDirection) {
-        son.toggle()
         let toolCount = tools.count
         switch dir {
         case .left:

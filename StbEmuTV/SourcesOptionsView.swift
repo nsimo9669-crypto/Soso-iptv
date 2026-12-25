@@ -75,7 +75,6 @@ struct SourcesOptionsView: View {
     }
 
     private func move(_ dir: MoveCommandDirection) {
-        son.toggle()
         let n = list.count
         switch dir {
         case .up: sel = max(0, sel - 1)
@@ -203,7 +202,6 @@ struct SourceMenuView: View {
     }
 
     private func move(_ dir: MoveCommandDirection, _ count: Int) {
-        son.toggle()
         guard count > 0 else { return }
         switch dir {
         case .up: sel = max(0, sel - 1)

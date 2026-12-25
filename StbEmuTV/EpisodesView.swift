@@ -33,6 +33,9 @@ struct EpisodesView: View {
         .onAppear {
             clampSel()
         }
+        .onChange(of: app.player?.id) { nouveau in
+            if nouveau == nil { son.toggle() }
+        }
         .onChange(of: rows.count) { _ in
             sel = 0
             clampSel()
@@ -150,7 +153,6 @@ struct EpisodesView: View {
     }
 
     private func move(_ dir: MoveCommandDirection) {
-        son.toggle()
         let count = rows.count
         guard count > 0 else { return }
         switch dir {
