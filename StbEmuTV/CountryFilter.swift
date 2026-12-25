@@ -38,7 +38,25 @@ enum CountryFilter {
         "cuba", "brasil", "brazil", "bresil", "nigeria", "ghana", "kenya",
         "ethiopia", "senegal", "cameroun", "congo", "madagascar", "mali",
         "guinee", "niger", "tchad", "gabon", "burundi", "rwanda", "haiti",
-        "oceanie", "oceania", "pacific", "pacifique", "exyu", "yugoslavia"
+        "oceanie", "oceania", "pacific", "pacifique", "exyu", "yugoslavia",
+        // Compléments GenTeam : noms natifs, ligues et PPV étrangers.
+        "deutschland", "deutsch", "italiano", "nederland", "polska", "sverige",
+        "norge", "danmark", "suomi", "magyar", "slovensko", "hrvatska",
+        "srbija", "bosna", "makedonija", "turkiye", "brasil", "espagnol",
+        "ppv", "laliga", "premier", "premiership", "championship", "epl",
+        "bundesliga", "eredivisie", "nfl", "nba", "mlb", "nhl", "ufc", "wwe",
+        "gaa", "gaahq",
+        // Pays étrangers en arabe (formes normalisées).
+        "بلغاريا", "فلبين", "ماليزيا", "كولومبيا", "لاتينيه", "لاتيني",
+        "اسبانيا", "ايطاليا", "مانيا", "بريطانيا", "انجلترا", "امريكا", "كندا",
+        "مكسيك", "برازيل", "ارجنتين", "تشيلي", "بيرو", "فنزويلا", "برتغال",
+        "بولندا", "اوكرانيا", "روسيا", "تركيا", "يونان", "رومانيا", "البانيا",
+        "النمسا", "بلجيكا", "هولندا", "السويد", "النرويج", "الدنمارك", "فنلندا",
+        "سويسرا", "المجر", "التشيك", "سلوفاكيا", "سلوفينيا", "كرواتيا", "صربيا",
+        "البوسنه", "مقدونيا", "قبرص", "الهند", "باكستان", "بنغلاديش", "اندونيسيا",
+        "تايلاند", "فيتنام", "الصين", "اليابان", "كوريا", "استراليا", "نيوزيلندا",
+        "نيجيريا", "غانا", "كينيا", "افريقيا", "اسيا", "اوروبا", "اوربا",
+        "اسرائيل", "ايران"
     ]
 
     /// 1c : inclusion. La catégorie est gardée si **au moins un** mot entier
@@ -56,7 +74,28 @@ enum CountryFilter {
         "lbc", "otv", "nessma", "elhiwar", "echorouk", "ennahar", "watania",
         "samira", "tamazight", "aflam", "canal", "canalplus", "tf1", "m6",
         "rmc", "bfm", "cnews", "lci", "arte", "tmc", "w9", "cstar", "gulli",
-        "tv5", "francetv", "ushuaia", "paris", "comedy", "serieclub"
+        "tv5", "francetv", "ushuaia", "paris", "comedy", "serieclub",
+        // Compléments GenTeam : thèmes français et monde arabe en arabe.
+        "information", "informations", "info", "actualite", "actualites",
+        "documentaire", "documentaires", "culture", "decouverte", "decouvertes",
+        "sport", "sports", "sportif", "sportive", "foot", "cinema", "film",
+        "films", "serie", "series", "drame", "enfants", "enfant", "jeunesse",
+        "dessin", "anime", "musique", "divertissement", "cuisine", "voyage",
+        "religion", "histoire", "science", "sciences", "general", "generale", "generaliste", "divertissement",
+        // France / monde arabe en arabe (formes normalisées, avec ou sans ال).
+        "فرنسا", "فرنسي", "فرنسيه", "عرب", "عربي", "عربيه", "عربية",
+        "المغرب", "مغرب", "مغربي", "المغربيه", "الجزائر", "جزائر", "جزائري",
+        "تونس", "تونسي", "تونسيه", "ليبيا", "ليبيه", "مصر", "مصري", "مصريه",
+        "السودان", "سودان", "سوداني", "موريتانيا", "الصومال", "جيبوتي",
+        "السعوديه", "السعودية", "سعودي", "سعوديه", "الامارات", "امارات",
+        "اماراتي", "دبي", "ابوظبي", "قطر", "الكويت", "كويت", "البحرين", "بحرين",
+        "عمان", "اليمن", "يمن", "يمني", "الاردن", "اردن", "اردني", "لبنان",
+        "لبناني", "سوريا", "سوري", "العراق", "عراق", "عراقي", "فلسطين",
+        "فلسطيني", "فلسطينيه", "الخليج", "خليج", "خليجي",
+        // Thèmes en arabe.
+        "اخبار", "اخباري", "وثائقي", "وثائقيات", "رياضه", "رياضي", "افلام",
+        "فيلم", "مسلسلات", "مسلسل", "دراما", "اطفال", "كرتون", "موسيقي",
+        "موسيقا", "ترفيه", "طبخ", "سفر", "منوعات", "اسلام", "قران"
     ]
 
     /// 1d : toujours gardés, quel que soit le reste.
@@ -84,6 +123,13 @@ enum CountryFilter {
         var t = text.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: Locale(identifier: "fr_FR"))
         // « U.S.A » → « USA » : on retire le point entre deux lettres isolées.
         t = t.replacingOccurrences(of: "([a-z])\\.(?=[a-z])", with: "$1", options: .regularExpression)
+        // Arabe : diacritiques, tatweel et variantes de lettres néttoyés.
+        for c in ["\u{0640}", "\u{064B}", "\u{064C}", "\u{064D}", "\u{064E}", "\u{064F}", "\u{0650}", "\u{0651}", "\u{0652}", "\u{0670}"] {
+            t = t.replacingOccurrences(of: c, with: "")
+        }
+        for (a, b) in [("أ", "ا"), ("إ", "ا"), ("آ", "ا"), ("ى", "ي"), ("ئ", "ي"), ("ؤ", "و"), ("ة", "ه")] {
+            t = t.replacingOccurrences(of: a, with: b)
+        }
         let autorises = CharacterSet.alphanumerics
         var sortie = ""
         for scalaire in t.unicodeScalars {
@@ -94,7 +140,13 @@ enum CountryFilter {
 
     /// Mots entiers d'un nom de catégorie.
     static func words(_ text: String) -> [String] {
-        normalize(text).split(whereSeparator: { $0 == " " }).map(String.init).filter { !$0.isEmpty }
+        let bruts = normalize(text).split(whereSeparator: { $0 == " " }).map(String.init).filter { !$0.isEmpty }
+        var out = bruts
+        for mot in bruts where mot.hasPrefix("ال") && mot.count > 3 {
+            let sansAl = String(mot.dropFirst(2))
+            if !out.contains(sansAl) { out.append(sansAl) }
+        }
+        return out
     }
 
     // MARK: Décision
