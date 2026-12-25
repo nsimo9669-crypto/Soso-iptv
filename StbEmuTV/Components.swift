@@ -121,48 +121,84 @@ struct CachedImage: View {
 
 // MARK: - Son de navigation tvOS
 
-/// Le moteur de focus natif de tvOS ne joue le son de navigation que lorsque
-/// le focus CHANGE réellement d'élément. Pour conserver la navigation
-/// manuelle de cette interface (un seul curseur déplacé par onMoveCommand),
-/// deux boutons invisibles alternent le focus système à chaque flèche : le
-/// changement de focus déclenche alors le vrai son d'Apple, sans aucun son
-/// synthétisé (AVAudioPlayer / AVAudioEngine). OK utilise l'action native
-/// du bouton.
+/// Le bip de navigation d'Apple TV est joué par le moteur de focus uniquement
+/// quand le FOCUS UTILISATEUR change d'élément (documentation UIKit : le son
+/// n'est jamais joué sur un changement de focus programmatique).
+///
+/// Cette interface garde son curseur maison : on place donc cinq vrais
+/// boutons invisibles — un bouton central focusable (qui reçoit OK) et
+/// quatre « capteurs » dans les quatre directions. À chaque flèche, le
+/// moteur de focus déplace réellement le focus du centre vers le capteur
+/// correspondant : c'est un déplacement utilisateur, donc tvOS joue son
+/// bip système. On exécute ensuite l'action de navigation, puis on remet
+/// le focus au centre (changement programmatique, silencieux).
 struct NavigationSonore: ViewModifier {
     let actif: Bool
     let alternance: Bool
     let onSelect: () -> Void
     let onMove: (MoveCommandDirection) -> Void
-    @FocusState private var focus: Int?
+
+    private enum Zone: Hashable { case centre, haut, bas, gauche, droite }
+    @FocusState private var zone: Zone?
 
     func body(content: Content) -> some View {
         content
-            .overlay(alignment: .topLeading) {
+            .overlay {
                 if actif {
-                    ZStack(alignment: .topLeading) {
-                        bouton(0)
-                        bouton(1)
+                    GeometryReader { geo in
+                        bouton(.centre, geo, onSelect)
+                        bouton(.haut, geo) {}
+                        bouton(.bas, geo) {}
+                        bouton(.gauche, geo) {}
+                        bouton(.droite, geo) {}
                     }
                 }
+            }
+            .onChange(of: zone) { _, z in
+                guard actif, let z, z != .centre else { return }
+                onMove(direction(z))
+                armer()
             }
             .onAppear { armer() }
             .onChange(of: alternance) { _, _ in armer() }
             .onChange(of: actif) { _, nouveau in if nouveau { armer() } }
     }
 
-    private func bouton(_ i: Int) -> some View {
-        Button(action: onSelect) {
-            Color(hex: 0x02071C).frame(width: 2, height: 2)
+    private func bouton(_ z: Zone, _ geo: GeometryProxy, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Color(hex: 0x02071C).opacity(0.02)
+                .frame(width: 64, height: 64)
+                .contentShape(Rectangle())
         }
         .buttonStyle(BoutonSansEffet())
         .focusEffectDisabled()
-        .focused($focus, equals: i)
-        .onMoveCommand(perform: onMove)
+        .focused($zone, equals: z)
+        .position(point(z, geo.size))
+    }
+
+    private func point(_ z: Zone, _ size: CGSize) -> CGPoint {
+        let w = size.width, h = size.height
+        switch z {
+        case .centre: return CGPoint(x: w / 2, y: h / 2)
+        case .haut:   return CGPoint(x: w / 2, y: h / 2 - 340)
+        case .bas:    return CGPoint(x: w / 2, y: h / 2 + 340)
+        case .gauche: return CGPoint(x: w / 2 - 700, y: h / 2)
+        case .droite: return CGPoint(x: w / 2 + 700, y: h / 2)
+        }
+    }
+
+    private func direction(_ z: Zone) -> MoveCommandDirection {
+        switch z {
+        case .haut: return .up
+        case .bas: return .down
+        case .gauche: return .left
+        case .droite: return .right
+        case .centre: return .up
+        }
     }
 
     private func armer() {
-        let cible = alternance ? 1 : 0
-        DispatchQueue.main.async { focus = cible }
+        DispatchQueue.main.async { zone = .centre }
     }
 }
 
