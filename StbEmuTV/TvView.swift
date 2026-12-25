@@ -1,4 +1,5 @@
 import SwiftUI
+import AVFoundation
 
 struct TvView: View {
     @EnvironmentObject var app: AppModel
@@ -12,6 +13,8 @@ struct TvView: View {
     @State private var sortMode: Int = 0
     @State private var showSearch = false
     @State private var showCatchup = false
+    @State private var previewPlayer: AVPlayer? = nil
+    @State private var previewKey: String = ""
 
     @FocusState private var focus: TVFocus?
 
@@ -71,17 +74,49 @@ struct TvView: View {
         .sheet(isPresented: $showCatchup) {
             CatchupSheet(channel: panelChannel, programs: panelPrograms)
         }
+        .onAppear { preview(panelChannel) }
+        .onDisappear {
+            previewPlayer?.pause()
+            previewPlayer = nil
+        }
         .onChange(of: focus) { f in
             switch f {
             case .chan(let i):
                 mode = .channels
                 sel = i
+                let list = self.channels
+                preview(i >= 0 && i < list.count ? list[i] : nil)
                 loadPanelEpg()
             case .cat(let i):
                 catIdx = i
+                let c = self.panelChannel
+                preview(c)
                 loadPanelEpg()
             default:
                 break
+            }
+        }
+    }
+
+    // Aperçu vidéo (petit écran) de la chaîne sélectionnée
+    private func preview(_ ch: TVChannel?) {
+        let key = ch?.id ?? ""
+        if key == previewKey { return }
+        previewKey = key
+        previewPlayer?.pause()
+        previewPlayer = nil
+        guard let c = ch, app.connected, !app.loading else { return }
+        let wanted = key
+        let payload = CatalogItem(id: c.id, name: c.name, cmd: c.cmd)
+        Task {
+            let url = await app.resolveLink(section: "tv", item: payload)
+            DispatchQueue.main.async {
+                guard self.previewKey == wanted else { return }
+                guard let u = url else { return }
+                let p = AVPlayer(url: u)
+                p.isMuted = true
+                p.play()
+                self.previewPlayer = p
             }
         }
     }
@@ -252,19 +287,17 @@ struct TvView: View {
         let programs = panelPrograms
         let now = Date().timeIntervalSince1970
         return VStack(alignment: .leading, spacing: 0) {
-            // aperçu
+            // aperçu vidéo du flux
             ZStack {
-                if let ui = loadBundleImage("banner", ext: "jpg") {
+                Color(hex: 0x061A52)
+                if let p = previewPlayer {
+                    PlayerLayerView(player: p)
+                } else if let ui = loadBundleImage("banner", ext: "jpg") {
                     Image(uiImage: ui).resizable().scaledToFill()
-                } else if let logo = ch?.logo, let url = URL(string: logo) {
-                    AsyncImage(url: url) { phase in
-                        if let im = phase.image { im.resizable().scaledToFit() } else { Color(hex: 0x061A52) }
-                    }
-                } else {
-                    Color(hex: 0x061A52)
                 }
             }
             .frame(width: 706, height: 398)
+            .clipped()
             .clipShape(RoundedRectangle(cornerRadius: 4))
 
             if let c = ch {

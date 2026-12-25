@@ -66,12 +66,22 @@ struct Profile: Identifiable, Codable, Equatable {
     var deviceId: String
 }
 
+struct PlayerChannel: Identifiable, Hashable {
+    let id: String
+    let title: String
+    let subtitle: String
+    let section: String
+    let cmd: String
+}
+
 struct PlayItem: Identifiable {
     let id = UUID()
     let title: String
     let subtitle: String
     let url: URL?
     let isLive: Bool
+    var channels: [PlayerChannel] = []
+    var startIndex: Int = 0
 }
 
 enum SourceKind: String, Codable {

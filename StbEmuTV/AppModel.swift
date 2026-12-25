@@ -739,13 +739,13 @@ final class AppModel: ObservableObject {
         let programs = epgFor(ch)
         let cur = programs.first { $0.start <= now && now < $0.stop } ?? ch.epgNow
         let sub = cur.map { epgClock($0.start) + " · " + $0.title } ?? ""
-        let item = CatalogItem(id: ch.id, name: ch.name, cmd: ch.cmd)
-        Task {
-            let url = await resolveLink(section: "tv", item: item)
-            DispatchQueue.main.async {
-                self.player = PlayItem(title: ch.name, subtitle: sub, url: url, isLive: true)
-            }
+        let chans: [PlayerChannel] = list.map { c in
+            var s = ""
+            if let n = c.epgNow { s = epgClock(n.start) + " · " + n.title }
+            return PlayerChannel(id: c.id, title: c.name, subtitle: s, section: "tv", cmd: c.cmd)
         }
+        player = PlayItem(title: ch.name, subtitle: sub, url: nil, isLive: true,
+                          channels: chans, startIndex: index)
     }
 
     func playVod(_ item: CatalogItem) {
