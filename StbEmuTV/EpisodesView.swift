@@ -51,33 +51,46 @@ struct EpisodesView: View {
     private var leftList: some View {
         let all = rows
         let total = all.count
-        let visibleCount = 5
-        let start = total <= visibleCount ? 0 : min(max(0, sel - 2), total - visibleCount)
-        let end = min(total, start + visibleCount)
-        let slice: [(season: Int, episode: Episode)] = start < end ? Array(all[start..<end]) : []
+        // Group by season for better navigation
+        let grouped = Dictionary(grouping: all) { $0.season }
+        let sortedKeys = grouped.keys.sorted(by: <)
+        let visibleCount = 4  // show 4 season headers at a time
+        let startKey = total == 0 ? 0 : min(max(0, sel / visibleCount), sortedKeys.count - visibleCount)
+        let endKey = min(sortedKeys.count, startKey + visibleCount)
+        let currentKeys = Array(sortedKeys[startKey..<endKey])
+        
         return ZStack(alignment: .top) {
-            VStack(spacing: 12) {
+            VStack(spacing: 18) {
                 if total == 0 {
                     Text("Chargement des épisodes…")
                         .font(.system(size: 24, weight: .semibold))
                         .foregroundColor(.white)
                         .frame(width: 528, height: 81)
                 }
-                ForEach(Array(slice.enumerated()), id: \.offset) { off, row in
-                    let idx = start + off
-                    if idx == 0 || all[idx].season != all[idx - 1].season {
-                        HStack {
-                            Text("SAISON \(row.season)")
-                                .font(.system(size: 22.5, weight: .semibold))
-                                .foregroundColor(.white)
-                            Spacer(minLength: 0)
-                        }
-                        .padding(.horizontal, 18)
-                        .frame(width: 528, height: 54)
-                        .background(RoundedRectangle(cornerRadius: 7.5).fill(Color(hex: 0x092678, alpha: 0.55)))
-                        .overlay(RoundedRectangle(cornerRadius: 7.5).stroke(Color(hex: 0x6EA0FF, alpha: 0.30), lineWidth: 1.5))
+                // Navigation par saisons
+                ForEach(Array(currentKeys.enumerated()), id: \.element) { secIdx, season in
+                    let episodes = grouped[season]!.sorted { $0.number < $1.number }
+                    // Header de saison avec indication du nombre d'épisodes
+                    HStack {
+                        Text("SAISON \(season)")
+                            .font(.system(size: 24, weight: .bold))
+                            .foregroundColor(.white)
+                            .frame(width: 528, height: 48)
+                            .background(RoundedRectangle(cornerRadius: 9).fill(Color(hex: 0x0A2A6B, alpha: 0.7)))
+                        Spacer(minLength: 0)
+                        Text("\(grouped[season]!.count) eps")
+                            .font(.system(size: 18, weight: .medium))
+                            .foregroundColor(.white.opacity(0.6))
                     }
-                    epRow(idx, row.episode)
+                    // Liste des épisodes de cette saison
+                    ForEach(Array(episodes.enumerated()), id: \.offset) { off, ep in
+                        let idx = (sortedKeys.firstIndex(of: season) ?? 0) * visibleCount + off + (startKey * visibleCount)
+                        if idx == sel {
+                            epRowSelected(idx, ep, season)
+                        } else {
+                            epRowNormal(idx, ep, season)
+                        }
+                    }
                 }
                 Spacer(minLength: 0)
             }
@@ -87,18 +100,18 @@ struct EpisodesView: View {
         .offset(x: 225, y: 141)
     }
 
-    private func epRow(_ i: Int, _ ep: Episode) -> some View {
-        let isSel = i == sel
-        return HStack(spacing: 15) {
+    private func epRowSelected(_ idx: Int, _ ep: Episode, _ season: Int) -> some View {
+        HStack(spacing: 15) {
             ZStack {
                 Color.white
-                Text("E\(i + 1)")
+                Text("E\(idx + 1)")
                     .font(.system(size: 19.5, weight: .bold))
                     .foregroundColor(Color(hex: 0x0A2A6B))
             }
             .frame(width: 66, height: 66)
             .clipShape(RoundedRectangle(cornerRadius: 6))
-
+            .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.white, lineWidth: 3))
+            
             VStack(alignment: .leading, spacing: 3) {
                 Text(ep.title)
                     .font(.system(size: 22.5, weight: .semibold))
@@ -109,7 +122,42 @@ struct EpisodesView: View {
                         Image(systemName: "clock").font(.system(size: 16.5, weight: .semibold))
                         Text("\(d) min").font(.system(size: 18, weight: .semibold))
                     }
-                    .foregroundColor(isSel ? Color(hex: 0xF2F7FF) : Color(hex: 0xD7E5FF))
+                    .foregroundColor(Color(hex: 0xF2F7FF))
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 15)
+        .frame(width: 528, height: 96)
+        .background(
+            RoundedRectangle(cornerRadius: 7.5).fill(Color(hex: 0xFFD700, alpha: 0.8))
+        )
+        .overlay(RoundedRectangle(cornerRadius: 7.5).stroke(Color.white, lineWidth: 2))
+    }
+    
+    private func epRowNormal(_ idx: Int, _ ep: Episode, _ season: Int) -> some View {
+        HStack(spacing: 15) {
+            ZStack {
+                Color.white
+                Text("E\(idx + 1)")
+                    .font(.system(size: 19.5, weight: .bold))
+                    .foregroundColor(Color(hex: 0x0A2A6B))
+            }
+            .frame(width: 66, height: 66)
+            .clipShape(RoundedRectangle(cornerRadius: 6))
+            .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color(hex: 0x6EA0FF, alpha: 0.22), lineWidth: 1))
+            
+            VStack(alignment: .leading, spacing: 3) {
+                Text(ep.title)
+                    .font(.system(size: 22.5, weight: .semibold))
+                    .foregroundColor(.white)
+                    .lineLimit(1)
+                if let d = ep.duration {
+                    HStack(spacing: 7.5) {
+                        Image(systemName: "clock").font(.system(size: 16.5, weight: .semibold))
+                        Text("\(d) min").font(.system(size: 18, weight: .semibold))
+                    }
+                    .foregroundColor(Color(hex: 0xD7E5FF))
                 }
             }
             Spacer(minLength: 0)
@@ -118,10 +166,10 @@ struct EpisodesView: View {
         .frame(width: 528, height: 96)
         .background(
             RoundedRectangle(cornerRadius: 7.5).fill(
-                LinearGradient(colors: isSel ? [Color(hex: 0x6EA3FF), Color(hex: 0x2A63DC)] : [Color(hex: 0x1E63E8), Color(hex: 0x123EA8)],
+                LinearGradient(colors: [Color(hex: 0x1E63E8), Color(hex: 0x123EA8)],
                                startPoint: .leading, endPoint: .trailing))
         )
-        .overlay(RoundedRectangle(cornerRadius: 7.5).stroke(isSel ? Color.white : Color(hex: 0x82B9FF, alpha: 0.22), lineWidth: isSel ? 2 : 1))
+        .overlay(RoundedRectangle(cornerRadius: 7.5).stroke(Color(hex: 0x82B9FF, alpha: 0.22), lineWidth: 1))
     }
 
     private var rightInfo: some View {
