@@ -53,8 +53,92 @@ struct CatalogItem: Identifiable, Hashable, Codable {
     var cmd: String = ""
     var seasons: [Season] = []
     var provider: String = ""
+    /// Date d'ajout au catalogue (secondes Unix), quand le portail la donne.
+    var added: Int? = nil
 
     var badge: String { badges.first ?? "" }
+}
+
+/// Lit la date d'ajout d'un titre : horodatage Unix (s ou ms) ou texte
+/// `AAAA-MM-JJ HH:MM:SS`, `AAAA-MM-JJ`, `AAAA-MM-JJTHH:MM:SS`, `JJ/MM/AAAA`.
+func parseAddedDate(_ raw: Any?) -> Int? {
+    if let n = raw as? NSNumber {
+        let v = n.doubleValue
+        if v > 0 { return normalizeTimestamp(v) }
+        return nil
+    }
+    guard let brut = (raw as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !brut.isEmpty else { return nil }
+    if let nombre = Double(brut), nombre > 0 { return normalizeTimestamp(nombre) }
+    let formats = ["yyyy-MM-dd HH:mm:ss", "yyyy-MM-dd'T'HH:mm:ss", "yyyy-MM-dd", "dd/MM/yyyy"]
+    let f = DateFormatter()
+    f.locale = Locale(identifier: "en_US_POSIX")
+    f.timeZone = TimeZone.current
+    for format in formats {
+        f.dateFormat = format
+        if let d = f.date(from: brut) { return Int(d.timeIntervalSince1970) }
+    }
+    return nil
+}
+
+private func normalizeTimestamp(_ v: Double) -> Int? {
+    let s = v > 1_000_000_000_000 ? v / 1000 : v
+    guard s > 1_000_000_000 else { return nil }
+    return Int(s)
+}
+
+/// Réglages de l'application (persistés en UserDefaults).
+struct AppSettings: Codable, Equatable {
+    var audioLanguage: String = "original"
+    var subtitles: String = "off"
+    var aspect: String = "auto"
+    var picture: String = "standard"
+    var buffer: String = "normal"
+    var hardwareDecode: Bool = true
+    var adultFilter: Bool = false
+
+    static let audioChoices: [(String, String)] = [
+        ("original", "ORIGINALE"), ("fr", "FRANÇAIS"), ("en", "ANGLAIS"), ("ar", "ARABE"), ("es", "ESPAGNOL")
+    ]
+    static let subtitleChoices: [(String, String)] = [
+        ("off", "DÉSACTIVÉS"), ("fr", "FRANÇAIS"), ("en", "ANGLAIS")
+    ]
+    static let aspectChoices: [(String, String)] = [
+        ("auto", "AUTO"), ("16:9", "16:9"), ("4:3", "4:3"), ("fill", "REMPLIR")
+    ]
+    static let pictureChoices: [(String, String)] = [
+        ("standard", "STANDARD"), ("vivid", "VIF"), ("cinema", "CINÉMA")
+    ]
+    static let bufferChoices: [(String, String)] = [
+        ("fast", "ULTRA RAPIDE"), ("normal", "ÉQUILIBRÉ"), ("antifreeze", "ANTI-FREEZE")
+    ]
+
+    static func label(_ choices: [(String, String)], _ v: String) -> String {
+        choices.first { $0.0 == v }?.1 ?? (choices.first?.1 ?? v)
+    }
+
+    static func next(_ choices: [(String, String)], _ v: String) -> String {
+        guard let i = choices.firstIndex(where: { $0.0 == v }) else { return choices.first?.0 ?? v }
+        return choices[(i + 1) % choices.count].0
+    }
+
+    /// Code langue libVLC (`:audio-language` / `:sub-language`).
+    static func langCode(_ id: String) -> String {
+        switch id {
+        case "fr": return "fre,fr,fra"
+        case "en": return "eng,en"
+        case "ar": return "ara,ar"
+        case "es": return "spa,es"
+        default: return ""
+        }
+    }
+
+    var audioLabel: String { AppSettings.label(AppSettings.audioChoices, audioLanguage) }
+    var subtitlesLabel: String { AppSettings.label(AppSettings.subtitleChoices, subtitles) }
+    var aspectLabel: String { AppSettings.label(AppSettings.aspectChoices, aspect) }
+    var pictureLabel: String { AppSettings.label(AppSettings.pictureChoices, picture) }
+    var bufferLabel: String { AppSettings.label(AppSettings.bufferChoices, buffer) }
+    var hardwareLabel: String { hardwareDecode ? "OUI" : "NON" }
+    var adultLabel: String { adultFilter ? "OUI" : "NON" }
 }
 
 struct Profile: Identifiable, Codable, Equatable {
@@ -84,6 +168,12 @@ struct PlayItem: Identifiable {
     var item: CatalogItem? = nil
     var channels: [PlayerChannel] = []
     var startIndex: Int = 0
+
+    /// Clé de reprise de lecture (VOD, épisodes) : vide pour le direct.
+    var resumeKey: String {
+        if isLive { return "" }
+        return item?.id ?? ""
+    }
 }
 
 enum SourceKind: String, Codable {

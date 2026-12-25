@@ -22,6 +22,12 @@ struct HomeView: View {
                         .frame(width: 1920, height: 1080)
                         .contentShape(Rectangle())
                     listPanel
+                    if app.section == "reglages" {
+                        Text("OK : changer la valeur")
+                            .font(.system(size: 21, weight: .semibold))
+                            .foregroundColor(Color(hex: 0xCFE2FF))
+                            .offset(x: 615, y: 1080 - 110)
+                    }
                     tabBar
                 }
                 .frame(width: 1920, height: 1080, alignment: .topLeading)
@@ -70,7 +76,8 @@ struct HomeView: View {
                             showCat: r.isCat,
                             showStar: showStars,
                             isFav: rowIsFav(r),
-                            selected: idx == selRow)
+                            selected: idx == selRow,
+                            value: r.value)
                 }
                 Spacer(minLength: 0)
             }
@@ -179,17 +186,8 @@ struct HomeView: View {
         case "sources":
             if r.id == "add" {
                 app.go(.sourceForm(id: ""))
-            } else if r.id == "edit" {
-                if let cur = app.currentSource {
-                    app.go(.sourceForm(id: cur.id))
-                }
-            } else if r.id == "resync" {
-                app.resyncSource()
-            } else if r.id == "delete" {
-                if app.sources.count <= 1 {
-                    return
-                }
-                app.deleteActiveSource()
+            } else if r.id == "options" {
+                app.go(.sourcesOptions)
             } else if r.id.hasPrefix("src:") {
                 let id = String(r.id.dropFirst(4))
                 if let s = app.sources.first(where: { $0.id == id }) {
@@ -205,7 +203,7 @@ struct HomeView: View {
             case "clear":
                 app.clearFavorites()
             default:
-                break
+                if r.id.hasPrefix("reg_") { app.cycleSetting(r.id) }
             }
         case "live":
             app.go(.tv(catId: r.id, title: r.title))

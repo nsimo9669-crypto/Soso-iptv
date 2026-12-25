@@ -3,6 +3,15 @@ import Combine
 import SwiftUI
 import UIKit
 
+/// Prépare la session audio pour tvOS : sans elle, aucun son ne sort.
+enum AudioSessionSetup {
+    static func configure() {
+        let session = AVAudioSession.sharedInstance()
+        try? session.setCategory(.playback, mode: .moviePlayback, options: [])
+        try? session.setActive(true)
+    }
+}
+
 #if canImport(TVVLCKit)
 import TVVLCKit
 
@@ -16,6 +25,8 @@ final class VLCEngine: NSObject, ObservableObject, VLCMediaPlayerDelegate {
     @Published var started = false
     @Published var failure: String? = nil
     @Published var isBuffering = false
+    @Published var audioTrackName: String = ""
+    @Published var subtitleName: String = "DÉSACTIVÉS"
 
     var isPlaying = false
     var position: Double = 0
@@ -24,16 +35,36 @@ final class VLCEngine: NSObject, ObservableObject, VLCMediaPlayerDelegate {
     private var ticker: Timer?
     private var watchdog: Timer?
     private var audioReady = false
+    private var lastURL = ""
+    private var lastHeaders: [String: String] = [:]
+    private var lastLive = true
+    private var lastSettings = AppSettings()
+    private var tracksApplied = false
+    private var preferredAudio = "original"
+    private var preferredSubs = "off"
+    private var interruptionObserver: NSObjectProtocol?
 
     override init() {
         super.init()
         player.delegate = self
+        AudioSessionSetup.configure()
+        interruptionObserver = NotificationCenter.default.addObserver(
+            forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] note in
+            guard let info = note.userInfo,
+                  let raw = info[AVAudioSessionInterruptionTypeKey] as? UInt,
+                  let type = AVAudioSession.InterruptionType(rawValue: raw) else { return }
+            if type == .ended { self?.activateAudioSession(force: true) }
+        }
+    }
+
+    deinit {
+        if let o = interruptionObserver { NotificationCenter.default.removeObserver(o) }
     }
 
     /// Active la session une fois : tvOS coupe le son sans elle, mais rappeler
     /// setActive(true) à chaque chaîne provoquait des coupures de son.
-    private func activateAudioSession() {
-        guard !audioReady else { return }
+    private func activateAudioSession(force: Bool = false) {
+        if audioReady && !force { return }
         do {
             let session = AVAudioSession.sharedInstance()
             try session.setCategory(.playback, mode: .moviePlayback, options: [])
@@ -48,7 +79,7 @@ final class VLCEngine: NSObject, ObservableObject, VLCMediaPlayerDelegate {
         }
     }
 
-    func open(url: String, headers: [String: String], live: Bool) {
+    func open(url: String, headers: [String: String], live: Bool, settings: AppSettings = AppSettings()) {
         let propre = StreamAddress.normalize(url) ?? url
         guard let address = URL(string: propre) else {
             failure = "Adresse de flux invalide."
@@ -56,11 +87,21 @@ final class VLCEngine: NSObject, ObservableObject, VLCMediaPlayerDelegate {
         }
         activateAudioSession()
 
+        lastURL = propre
+        lastHeaders = headers
+        lastLive = live
+        lastSettings = settings
+        tracksApplied = false
+        preferredAudio = settings.audioLanguage
+        preferredSubs = settings.subtitles
+
         started = false
         isPlaying = false
         isBuffering = true
         failure = nil
         position = 0
+        audioTrackName = ""
+        subtitleName = "DÉSACTIVÉS"
         player.delegate = self
 
         let media = VLCMedia(url: address)
@@ -69,17 +110,68 @@ final class VLCEngine: NSObject, ObservableObject, VLCMediaPlayerDelegate {
         if let referer = headers["Referer"] {
             media.addOption(":http-referrer=\(referer)")
         }
-        // Direct : tampon court (300 ms) pour un zapping quasi immédiat.
-        media.addOption(":network-caching=\(live ? 300 : 1500)")
+        // Tampon réglable (réglages → TAMPON / ANTI-FREEZE).
+        let cache: Int
+        if live {
+            switch settings.buffer {
+            case "fast": cache = 300
+            case "antifreeze": cache = 1800
+            default: cache = 800
+            }
+        } else {
+            switch settings.buffer {
+            case "fast": cache = 800
+            case "antifreeze": cache = 3000
+            default: cache = 1500
+            }
+        }
+        media.addOption(":network-caching=\(cache)")
         media.addOption(":file-caching=1500")
         media.addOption(":http-reconnect")
         media.addOption(":no-sub-autodetect-file")
+        // Mode image (réglages → MODE IMAGE).
+        switch settings.picture {
+        case "vivid":
+            media.addOption(":brightness=0.05")
+            media.addOption(":contrast=1.12")
+            media.addOption(":saturation=1.25")
+        case "cinema":
+            media.addOption(":brightness=-0.03")
+            media.addOption(":contrast=1.05")
+            media.addOption(":saturation=0.95")
+        default:
+            break
+        }
+        // Format d'image (réglages → FORMAT D'IMAGE).
+        switch settings.aspect {
+        case "16:9": media.addOption(":aspect-ratio=16:9")
+        case "4:3": media.addOption(":aspect-ratio=4:3")
+        case "fill": media.addOption(":aspect-ratio=16:9")
+        default: break
+        }
+        media.addOption(settings.hardwareDecode ? ":avcodec-hw=any" : ":avcodec-hw=none")
+        // Langue audio préférée (ORIGINALE = piste d'origine du flux).
+        if settings.audioLanguage != "original" {
+            let code = AppSettings.langCode(settings.audioLanguage)
+            if !code.isEmpty { media.addOption(":audio-language=\(code)") }
+        }
+        if settings.subtitles != "off" {
+            let code = AppSettings.langCode(settings.subtitles)
+            if !code.isEmpty { media.addOption(":sub-language=\(code)") }
+        }
 
         player.stop()
         player.media = media
         player.play()
         startTicker()
         startWatchdog()
+    }
+
+    /// Relance le même flux avec d'autres réglages (changement de format
+    /// d'image depuis le menu du lecteur).
+    func reopen(settings: AppSettings) {
+        guard !lastURL.isEmpty else { return }
+        open(url: lastURL, headers: lastHeaders, live: lastLive, settings: settings)
     }
 
     func stop() {
@@ -102,14 +194,127 @@ final class VLCEngine: NSObject, ObservableObject, VLCMediaPlayerDelegate {
         }
     }
 
+    func seek(to seconds: Double) {
+        let target = max(0, seconds)
+        player.time = VLCTime(int: Int32(min(target, 86_400) * 1000))
+        position = target
+    }
+
     func seek(by seconds: Double) {
         let current = Double(player.time.intValue) / 1000
-        let target = max(0, current + seconds)
-        player.time = VLCTime(int: Int32(min(target, 86_400) * 1000))
+        seek(to: current + seconds)
     }
 
     func detachDrawable() {
         player.drawable = nil
+    }
+
+    // MARK: - Pistes audio / sous-titres
+
+    private func audioIndexes() -> [Int32] {
+        ((player.audioTrackIndexes as? [Any])?.compactMap { ($0 as? NSNumber)?.int32Value }) ?? []
+    }
+
+    private func audioNames() -> [String] {
+        ((player.audioTrackNames as? [Any])?.compactMap { $0 as? String }) ?? []
+    }
+
+    private func subIndexes() -> [Int32] {
+        ((player.videoSubTitlesIndexes as? [Any])?.compactMap { ($0 as? NSNumber)?.int32Value }) ?? []
+    }
+
+    private func subNames() -> [String] {
+        ((player.videoSubTitlesNames as? [Any])?.compactMap { $0 as? String }) ?? []
+    }
+
+    private func refreshTrackLabels() {
+        let names = audioNames()
+        let idxs = audioIndexes()
+        let cur = player.currentAudioTrackIndex
+        if let i = idxs.firstIndex(of: cur), i < names.count {
+            audioTrackName = names[i]
+        } else if !names.isEmpty {
+            audioTrackName = names[0]
+        }
+        let sNames = subNames()
+        let sIdx = subIndexes()
+        let curS = player.currentVideoSubTitleIndex
+        if curS < 0 {
+            subtitleName = "DÉSACTIVÉS"
+        } else if let i = sIdx.firstIndex(of: curS), i < sNames.count {
+            subtitleName = sNames[i]
+        } else {
+            subtitleName = "DÉSACTIVÉS"
+        }
+    }
+
+    /// Choisit une seule fois par flux la piste audio / sous-titres : par
+    /// défaut la piste d'origine du flux (VO) et aucun sous-titre.
+    private func applyTracksOnce() {
+        guard !tracksApplied else { return }
+        let idxs = audioIndexes()
+        guard !idxs.isEmpty else { return }
+        tracksApplied = true
+        let names = audioNames()
+        var target: Int32? = nil
+        if preferredAudio != "original" {
+            let keys: [String]
+            switch preferredAudio {
+            case "fr": keys = ["fran", "fre", "fra", "fr"]
+            case "en": keys = ["engl", "eng", "en"]
+            case "ar": keys = ["arab", "ara", "ar"]
+            case "es": keys = ["espa", "spa", "es"]
+            default: keys = []
+            }
+            for (i, n) in names.enumerated() where i < idxs.count {
+                let l = n.lowercased()
+                if keys.contains(where: { l.contains($0) }) { target = idxs[i]; break }
+            }
+        }
+        if target == nil { target = idxs.first }
+        if let t = target, t != player.currentAudioTrackIndex {
+            player.currentAudioTrackIndex = t
+        }
+        // Sous-titres : désactivés par défaut.
+        let sIdx = subIndexes()
+        let sNames = subNames()
+        if preferredSubs == "off" {
+            if player.currentVideoSubTitleIndex >= 0 { player.currentVideoSubTitleIndex = -1 }
+        } else {
+            let keys: [String] = preferredSubs == "fr" ? ["fran", "fre", "fra", "fr"] : ["engl", "eng", "en"]
+            for (i, n) in sNames.enumerated() where i < sIdx.count {
+                if keys.contains(where: { n.lowercased().contains($0) }) {
+                    player.currentVideoSubTitleIndex = sIdx[i]
+                    break
+                }
+            }
+        }
+        refreshTrackLabels()
+    }
+
+    func cycleAudio() {
+        let idxs = audioIndexes()
+        guard !idxs.isEmpty else { return }
+        let cur = player.currentAudioTrackIndex
+        let i = idxs.firstIndex(of: cur) ?? 0
+        player.currentAudioTrackIndex = idxs[(i + 1) % idxs.count]
+        refreshTrackLabels()
+    }
+
+    func cycleSubtitle() {
+        let idxs = subIndexes()
+        let cur = player.currentVideoSubTitleIndex
+        if cur < 0 {
+            if let first = idxs.first(where: { $0 >= 0 }) {
+                player.currentVideoSubTitleIndex = first
+            }
+        } else if let i = idxs.firstIndex(of: cur), i + 1 < idxs.count {
+            let nxt = idxs[i + 1]
+            player.currentVideoSubTitleIndex = nxt >= 0 ? nxt : -1
+        } else {
+            player.currentVideoSubTitleIndex = -1
+        }
+        refreshTrackLabels()
     }
 
     /// Lit l'état réel du lecteur (appelé par la boucle de contrôle).
@@ -127,6 +332,7 @@ final class VLCEngine: NSObject, ObservableObject, VLCMediaPlayerDelegate {
             } else if failure != nil {
                 failure = nil
             }
+            applyTracksOnce()
         } else if player.state == .error, !started {
             failure = "libVLC n'a pas pu ouvrir ce flux."
             isBuffering = false
@@ -155,6 +361,7 @@ final class VLCEngine: NSObject, ObservableObject, VLCMediaPlayerDelegate {
                 self.started = true
                 self.isBuffering = false
                 self.failure = nil
+                self.applyTracksOnce()
             }
         }
         if let w = watchdog { RunLoop.main.add(w, forMode: .common) }
@@ -174,6 +381,8 @@ final class VLCEngine: NSObject, ObservableObject, VLCMediaPlayerDelegate {
                     self.failure = nil
                     self.watchdog?.invalidate(); self.watchdog = nil
                 }
+                self.activateAudioSession()
+                self.applyTracksOnce()
             case .paused:
                 self.isPlaying = false
             case .opening, .buffering:
@@ -204,17 +413,23 @@ final class VLCEngine: NSObject, ObservableObject {
     @Published var started = false
     @Published var failure: String? = nil
     @Published var isBuffering = false
+    @Published var audioTrackName: String = ""
+    @Published var subtitleName: String = "DÉSACTIVÉS"
     var isPlaying = false
     var position: Double = 0
 
     func attach(_ view: UIView) {}
-    func open(url: String, headers: [String: String], live: Bool) {
+    func open(url: String, headers: [String: String], live: Bool, settings: AppSettings = AppSettings()) {
         failure = "Lecteur libVLC indisponible dans cette compilation."
     }
+    func reopen(settings: AppSettings) {}
     func stop() {}
     func toggle() {}
+    func seek(to seconds: Double) {}
     func seek(by seconds: Double) {}
     func detachDrawable() {}
+    func cycleAudio() {}
+    func cycleSubtitle() {}
 }
 
 #endif

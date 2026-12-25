@@ -427,6 +427,10 @@ final class StalkerClient {
         }
         let poster = artwork(e)
         let provider = str(e["category_id"]).isEmpty ? str(e["category"]) : str(e["category_id"])
+        var added: Int? = nil
+        for k in ["added", "added_at", "date", "created_at"] {
+            if let v = e[k], let ts = parseAddedDate(v) { added = ts; break }
+        }
         return CatalogItem(id: id.isEmpty ? name : id, name: name, year: year,
                            age: str(e["age"]).isEmpty ? str(e["rating_mpaa"]) : str(e["age"]),
                            genres: genres, badges: badges,
@@ -434,7 +438,7 @@ final class StalkerClient {
                            duration: Int(num(e["time"])) > 0 ? Int(num(e["time"])) : nil,
                            poster: poster, fanart: poster,
                            director: str(e["director"]), cast: str(e["actors"]),
-                           desc: str(e["description"]), cmd: cmd, seasons: [], provider: provider)
+                           desc: str(e["description"]), cmd: cmd, seasons: [], provider: provider, added: added)
     }
 
     private func rowsAllGenres(type: String, genres: [Genre], progress: ((Int) -> Void)? = nil) async -> [[String: Any]] {

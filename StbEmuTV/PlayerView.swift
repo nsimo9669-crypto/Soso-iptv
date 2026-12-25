@@ -14,8 +14,17 @@ struct PlayerView: View {
     @State private var osdSub: String = ""
     @State private var showOsd: Bool = true
     @State private var osdTask: Task<Void, Never>? = nil
+    @State private var saveTask: Task<Void, Never>? = nil
+    @State private var menuSel: Int = -1
     @State private var requestId = UUID()
+    @State private var pendingResume: Double? = nil
     @FocusState private var focused: Bool
+
+    private struct MenuOption {
+        let id: String
+        let title: String
+        let value: String
+    }
 
     var body: some View {
         GeometryReader { geo in
@@ -26,7 +35,7 @@ struct PlayerView: View {
 
                 // Bouton plein écran : reçoit OK et toutes les flèches
                 Button {
-                    engine.toggle()
+                    activateSelected()
                 } label: {
                     Color.clear
                         .contentShape(Rectangle())
@@ -74,8 +83,11 @@ struct PlayerView: View {
         .onAppear {
             DispatchQueue.main.async { focused = true }
             start()
+            startAutoSave()
         }
         .onDisappear {
+            persistPosition()
+            saveTask?.cancel()
             osdTask?.cancel()
             engine.stop()
             engine.detachDrawable()
@@ -84,6 +96,10 @@ struct PlayerView: View {
             if started {
                 loading = false
                 errorMsg = ""
+                if let r = pendingResume {
+                    pendingResume = nil
+                    engine.seek(to: r)
+                }
                 DispatchQueue.main.async { focused = true }
             }
         }
@@ -95,7 +111,7 @@ struct PlayerView: View {
         }
     }
 
-    // MARK: Petit menu (s'affiche avec OK, disparaît tout seul)
+    // MARK: Petit menu (s'affiche avec ▲, disparaît tout seul)
 
     private var currentChannel: TVChannel? {
         guard !channels.isEmpty, idx >= 0, idx < channels.count else { return nil }
@@ -111,17 +127,34 @@ struct PlayerView: View {
 
     private var menuHint: String {
         if channels.count > 1 {
-            return "◀ ▶ Changer de chaîne · ▲ Fermer le menu · OK Pause · Échap Quitter"
+            return "◀ ▶ Changer de chaîne · ▲ / ▼ Options · OK Pause · Échap Quitter"
         }
         if item.isLive {
-            return "▲ Fermer le menu · OK Pause · Échap Quitter"
+            return "▲ / ▼ Options · OK Pause · Échap Quitter"
         }
-        return "◀ ▶ Avance / Recul 10 s · ▲ Fermer le menu · OK Pause · Échap Quitter"
+        return "◀ ▶ Avance / Recul 10 s · ▲ / ▼ Options · OK Pause · Échap Quitter"
+    }
+
+    private var menuOptions: [MenuOption] {
+        var out: [MenuOption] = []
+        let key = item.resumeKey
+        if !key.isEmpty {
+            let r = app.resumePosition(for: key)
+            if r > 10 {
+                out.append(MenuOption(id: "resume", title: "REPRENDRE LA LECTURE", value: timeString(r)))
+            }
+        }
+        out.append(MenuOption(id: "audio", title: "PISTE AUDIO",
+                              value: engine.audioTrackName.isEmpty ? "AUTO" : engine.audioTrackName))
+        out.append(MenuOption(id: "subs", title: "SOUS-TITRES", value: engine.subtitleName))
+        out.append(MenuOption(id: "aspect", title: "FORMAT D'IMAGE", value: app.settings.aspectLabel))
+        return out
     }
 
     private var menuOverlay: some View {
         let now = Date().timeIntervalSince1970
         let programs = menuPrograms
+        let options = menuOptions
         return VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 14) {
                 Text("🇫🇷").font(.system(size: 30))
@@ -159,6 +192,30 @@ struct PlayerView: View {
                     .foregroundColor(Color(hex: 0xB9CDF5))
             }
             Divider().overlay(Color.white.opacity(0.25))
+            VStack(alignment: .leading, spacing: 6) {
+                ForEach(Array(options.enumerated()), id: \.offset) { i, opt in
+                    let sel = i == menuSel
+                    HStack(spacing: 12) {
+                        Text(opt.title)
+                            .font(.system(size: 21, weight: sel ? .bold : .semibold))
+                            .foregroundColor(sel ? Color(hex: 0xFFFFFF) : Color(hex: 0xD7E5FF))
+                        Spacer(minLength: 0)
+                        Text(opt.value)
+                            .font(.system(size: 21, weight: .semibold))
+                            .foregroundColor(sel ? Color(hex: 0x7CE0FF) : Color(hex: 0xB9CDF5))
+                            .lineLimit(1)
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 5)
+                    .background(
+                        RoundedRectangle(cornerRadius: 7)
+                            .fill(sel ? Color.white.opacity(0.16) : Color.clear)
+                            .overlay(RoundedRectangle(cornerRadius: 7)
+                                .stroke(sel ? Color.white.opacity(0.7) : Color.clear, lineWidth: 2))
+                    )
+                }
+            }
+            Divider().overlay(Color.white.opacity(0.25))
             Text(menuHint)
                 .font(.system(size: 18, weight: .semibold))
                 .foregroundColor(Color(hex: 0xB9CDF5))
@@ -171,7 +228,16 @@ struct PlayerView: View {
         .allowsHitTesting(false)
     }
 
-    private func showOsdTemporarily(seconds: Double = 5) {
+    private func timeString(_ s: Double) -> String {
+        let total = max(0, Int(s))
+        let h = total / 3600
+        let m = (total % 3600) / 60
+        let sec = total % 60
+        if h > 0 { return String(format: "%d:%02d:%02d", h, m, sec) }
+        return String(format: "%02d:%02d", m, sec)
+    }
+
+    private func showOsdTemporarily(seconds: Double = 8) {
         osdTask?.cancel()
         showOsd = true
         let token = UUID()
@@ -182,6 +248,7 @@ struct PlayerView: View {
             await MainActor.run {
                 if self.osdTaskToken == token {
                     self.showOsd = false
+                    self.menuSel = -1
                 }
             }
         }
@@ -189,13 +256,52 @@ struct PlayerView: View {
 
     @State private var osdTaskToken = UUID()
 
+    private func hideOsd() {
+        osdTask?.cancel()
+        showOsd = false
+        menuSel = -1
+    }
+
     private func toggleMenu() {
         if showOsd {
-            osdTask?.cancel()
-            showOsd = false
+            hideOsd()
         } else {
             if let ch = currentChannel { app.loadEpgIfNeeded(ch) }
-            showOsdTemporarily(seconds: 8)
+            menuSel = -1
+            showOsdTemporarily(seconds: 10)
+        }
+    }
+
+    // MARK: Options du lecteur
+
+    private func activateSelected() {
+        let options = menuOptions
+        if showOsd, menuSel >= 0, menuSel < options.count {
+            triggerOption(options[menuSel].id)
+        } else {
+            engine.toggle()
+        }
+    }
+
+    private func triggerOption(_ id: String) {
+        switch id {
+        case "resume":
+            let r = app.resumePosition(for: item.resumeKey)
+            if r > 0 { engine.seek(to: r) }
+            hideOsd()
+        case "audio":
+            engine.cycleAudio()
+            showOsdTemporarily(seconds: 10)
+        case "subs":
+            engine.cycleSubtitle()
+            showOsdTemporarily(seconds: 10)
+        case "aspect":
+            app.cycleSetting("reg_aspect")
+            loading = true
+            engine.reopen(settings: app.settings)
+            showOsdTemporarily(seconds: 10)
+        default:
+            break
         }
     }
 
@@ -212,7 +318,7 @@ struct PlayerView: View {
             if let direct = item.directURL {
                 let req = UUID()
                 requestId = req
-                engine.open(url: direct.absoluteString, headers: [:], live: item.isLive)
+                engine.open(url: direct.absoluteString, headers: [:], live: item.isLive, settings: app.settings)
                 armTimeout(req)
             } else if let payload = item.item {
                 let req = UUID()
@@ -226,7 +332,7 @@ struct PlayerView: View {
                             self.errorMsg = "Flux indisponible pour cette vidéo."
                             return
                         }
-                        self.engine.open(url: s.url, headers: s.headers, live: self.item.isLive)
+                        self.engine.open(url: s.url, headers: s.headers, live: self.item.isLive, settings: self.app.settings)
                         self.armTimeout(req)
                     }
                 }
@@ -247,26 +353,36 @@ struct PlayerView: View {
         osdSub = ch.subtitle
         loading = true
         errorMsg = ""
-        engine.stop()
         let requested = idx
         let req = UUID()
         requestId = req
         let payload = CatalogItem(id: ch.id, name: ch.title, cmd: ch.cmd)
         let section = ch.section
+        // L'ancienne chaîne continue pendant la résolution du nouveau lien
+        // (préchargé pour les voisines) : le passage est quasi immédiat.
         Task {
             let stream = await app.resolveStream(section: section, item: payload)
             DispatchQueue.main.async {
                 guard requested == self.idx, self.requestId == req else { return }
                 guard let s = stream else {
                     self.loading = false
+                    self.engine.stop()
                     self.errorMsg = "Flux indisponible : " + ch.title
                     return
                 }
-                self.engine.open(url: s.url, headers: s.headers, live: true)
+                self.engine.open(url: s.url, headers: s.headers, live: true, settings: self.app.settings)
                 self.armTimeout(req)
+                self.prefetchNeighbours()
             }
         }
         if let tv = currentChannel { app.loadEpgIfNeeded(tv) }
+    }
+
+    private func prefetchNeighbours() {
+        guard channels.count > 2 else { return }
+        let items = [channels[(idx + 1) % channels.count], channels[(idx - 1 + channels.count) % channels.count]]
+            .map { CatalogItem(id: $0.id, name: $0.title, cmd: $0.cmd) }
+        app.prefetchItems(items, section: "tv")
     }
 
     private func armTimeout(_ req: UUID) {
@@ -283,11 +399,13 @@ struct PlayerView: View {
     private func zap(_ dir: Int) {
         guard channels.count > 1 else { return }
         idx = (idx + dir + channels.count) % channels.count
+        menuSel = -1
         loadCurrent()
         showOsdTemporarily(seconds: 4)
     }
 
     private func handle(_ dir: MoveCommandDirection) {
+        let optionCount = menuOptions.count
         switch dir {
         case .left:
             if channels.count > 1 {
@@ -302,11 +420,21 @@ struct PlayerView: View {
                 engine.seek(by: 10)
             }
         case .up:
-            toggleMenu()
+            if !showOsd {
+                toggleMenu()
+            } else if menuSel > 0 {
+                menuSel -= 1
+                showOsdTemporarily(seconds: 10)
+            } else if menuSel == 0 {
+                menuSel = -1
+                showOsdTemporarily(seconds: 10)
+            } else {
+                hideOsd()
+            }
         case .down:
             if showOsd {
-                osdTask?.cancel()
-                showOsd = false
+                menuSel = min(optionCount - 1, menuSel + 1)
+                showOsdTemporarily(seconds: 10)
             }
         default:
             break
@@ -314,10 +442,34 @@ struct PlayerView: View {
     }
 
     private func quit() {
+        persistPosition()
+        saveTask?.cancel()
         osdTask?.cancel()
         engine.stop()
         engine.detachDrawable()
         app.player = nil
         dismiss()
+    }
+
+    // MARK: Reprise de lecture (VOD / séries)
+
+    private func startAutoSave() {
+        saveTask?.cancel()
+        saveTask = Task {
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 5_000_000_000)
+                if Task.isCancelled { break }
+                await MainActor.run { self.persistPosition() }
+            }
+        }
+    }
+
+    private func persistPosition() {
+        let key = item.resumeKey
+        guard !key.isEmpty, engine.started, engine.isPlaying else { return }
+        let p = engine.position
+        if p > 15 {
+            app.saveResume(for: key, seconds: p)
+        }
     }
 }

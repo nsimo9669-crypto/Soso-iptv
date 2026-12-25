@@ -230,34 +230,40 @@ struct GridView: View {
         return VStack(alignment: .leading, spacing: 15) {
             if let d = d {
                 Text(d.name + (d.year != nil ? " (\(String(d.year ?? 0)))" : ""))
-                    .font(.system(size: 60, weight: .semibold))
+                    .font(.system(size: 51, weight: .semibold))
                     .foregroundColor(.white)
                     .lineLimit(2)
-                    .padding(.bottom, 9)
-                let metaParts = [d.age, d.genres.prefix(3).joined(separator: ", ")].filter { !$0.isEmpty }
-                if !metaParts.isEmpty {
-                    Text(metaParts.joined(separator: " · "))
-                        .font(.system(size: 24, weight: .semibold))
-                        .foregroundColor(Color(hex: 0xE6EEFF))
-                        .padding(.bottom, 6)
-                }
-                if !d.director.isEmpty {
-                    line("Director: ", d.director)
-                }
-                if !d.cast.isEmpty {
-                    line("Cast: ", d.cast)
-                }
-                if !d.desc.isEmpty {
-                    line("Description: ", d.desc)
-                }
-                if let r = d.rating, !r.isEmpty {
-                    Text("★ " + r)
-                        .font(.system(size: 18, weight: .semibold))
-                        .foregroundColor(.white)
-                        .padding(.horizontal, 13.5)
-                        .padding(.vertical, 6)
-                        .background(RoundedRectangle(cornerRadius: 4.5).fill(Color.white.opacity(0.14)))
-                        .padding(.top, 9)
+                    .padding(.bottom, 6)
+                HStack(alignment: .top, spacing: 21) {
+                    // La jaquette complète du film, à côté de la fiche.
+                    PosterView(item: d, selected: false, favorite: false, showBadge: false,
+                               width: 240, height: 360, corner: 12)
+                    VStack(alignment: .leading, spacing: 12) {
+                        let metaParts = [d.age, d.genres.prefix(3).joined(separator: ", ")].filter { !$0.isEmpty }
+                        if !metaParts.isEmpty {
+                            Text(metaParts.joined(separator: " · "))
+                                .font(.system(size: 22, weight: .semibold))
+                                .foregroundColor(Color(hex: 0xE6EEFF))
+                        }
+                        if let r = d.rating, !r.isEmpty {
+                            Text("★ " + r)
+                                .font(.system(size: 18, weight: .semibold))
+                                .foregroundColor(.white)
+                                .padding(.horizontal, 13.5)
+                                .padding(.vertical, 6)
+                                .background(RoundedRectangle(cornerRadius: 4.5).fill(Color.white.opacity(0.14)))
+                        }
+                        if !d.director.isEmpty {
+                            line("Director: ", d.director)
+                        }
+                        if !d.cast.isEmpty {
+                            line("Cast: ", d.cast)
+                        }
+                        if !d.desc.isEmpty {
+                            line("Description: ", d.desc)
+                        }
+                    }
+                    .frame(width: 496, alignment: .leading)
                 }
             }
             Spacer(minLength: 0)
@@ -268,7 +274,7 @@ struct GridView: View {
 
     private func line(_ key: String, _ value: String) -> some View {
         (Text(key).foregroundColor(Color(hex: 0xB9CDF5)) + Text(value).foregroundColor(.white))
-            .font(.system(size: 24, weight: .semibold))
+            .font(.system(size: 21, weight: .semibold))
             .fixedSize(horizontal: false, vertical: true)
     }
 

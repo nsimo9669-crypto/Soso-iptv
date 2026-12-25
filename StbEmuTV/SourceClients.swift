@@ -146,7 +146,8 @@ final class XtreamClient {
                                desc: (c["plot"] as? String) ?? "",
                                cmd: (c["container_extension"] as? String) ?? "mp4",
                                seasons: [],
-                               provider: asStr(c["category_id"]) ?? "")
+                               provider: asStr(c["category_id"]) ?? "",
+                               added: parseAddedDate(c["added"]))
         }
     }
 
@@ -171,7 +172,8 @@ final class XtreamClient {
                                desc: (c["plot"] as? String) ?? "",
                                cmd: "",
                                seasons: [],
-                               provider: asStr(c["category_id"]) ?? "")
+                               provider: asStr(c["category_id"]) ?? "",
+                               added: parseAddedDate(c["added"] ?? c["last_modified"]))
         }
     }
 

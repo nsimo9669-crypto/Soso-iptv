@@ -8,12 +8,15 @@ enum Route: Equatable {
     case episodes(itemId: String)
     case info(view: String)
     case sourceForm(id: String)
+    case sourcesOptions
+    case sourceMenu(id: String)
 }
 
 struct HomeRow: Identifiable, Hashable {
     let id: String
     let title: String
     let isCat: Bool
+    var value: String = ""
 }
 
 final class AppModel: ObservableObject {
@@ -29,9 +32,12 @@ final class AppModel: ObservableObject {
     @Published var tvGenres: [Genre] = []
     @Published var vodGenres: [Genre] = []
     @Published var seriesGenres: [Genre] = []
-    @Published var channels: [TVChannel] = []
+    @Published var channels: [TVChannel] = [] { didSet { invalidateChannelCaches() } }
     @Published var vodAll: [CatalogItem] = []
     @Published var seriesAll: [CatalogItem] = []
+
+    // Réglages
+    @Published var settings: AppSettings = AppSettings()
 
     // Grille courante
     @Published var gridItems: [CatalogItem] = []
@@ -68,6 +74,14 @@ final class AppModel: ObservableObject {
     private var loadTask: Task<Void, Never>?
     private var silentRefresh = false
 
+    // Index et mémoires pour une navigation instantanée
+    private var channelsIndex: [String: [TVChannel]] = [:]
+    private var catChannelsMemo: [String: [TVChannel]] = [:]
+    private var streamCache: [String: (stream: ResolvedStream, at: Date)] = [:]
+
+    // Reprise de lecture (VOD / épisodes)
+    private var resumeMap: [String: Double] = [:]
+
     static let sections = ["live", "vod", "series", "sources", "reglages"]
 
     static func tileLabel(_ id: String) -> String {
@@ -91,8 +105,10 @@ final class AppModel: ObservableObject {
     }
 
     init() {
+        loadSettings()
         loadSources()
         loadFavorites()
+        loadResume()
     }
 
     static func withNow(_ list: [TVChannel]) -> [TVChannel] {
@@ -103,6 +119,103 @@ final class AppModel: ObservableObject {
             c.epgNow = progs.first { $0.start <= now && now < $0.stop } ?? progs.first
             return c
         }
+    }
+
+    // MARK: - Réglages
+
+    func loadSettings() {
+        if let data = UserDefaults.standard.data(forKey: "app.settings"),
+           let s = try? JSONDecoder().decode(AppSettings.self, from: data) {
+            settings = s
+        }
+    }
+
+    func saveSettings() {
+        if let data = try? JSONEncoder().encode(settings) {
+            UserDefaults.standard.set(data, forKey: "app.settings")
+        }
+        invalidateChannelCaches()
+    }
+
+    /// Change la valeur d'un réglage (OK sur une ligne de l'onglet RÉGLAGES).
+    func cycleSetting(_ id: String) {
+        switch id {
+        case "reg_audio": settings.audioLanguage = AppSettings.next(AppSettings.audioChoices, settings.audioLanguage)
+        case "reg_sub": settings.subtitles = AppSettings.next(AppSettings.subtitleChoices, settings.subtitles)
+        case "reg_aspect": settings.aspect = AppSettings.next(AppSettings.aspectChoices, settings.aspect)
+        case "reg_picture": settings.picture = AppSettings.next(AppSettings.pictureChoices, settings.picture)
+        case "reg_buffer": settings.buffer = AppSettings.next(AppSettings.bufferChoices, settings.buffer)
+        case "reg_hwdec": settings.hardwareDecode.toggle()
+        case "reg_adult": settings.adultFilter.toggle()
+        default: break
+        }
+        saveSettings()
+    }
+
+    func resetSettings() {
+        settings = AppSettings()
+        saveSettings()
+    }
+
+    // MARK: - Catégories : nettoyage et filtre anti-adult
+
+    /// Supprime les doublons (même id ou même titre) et les genres « ALL »
+    /// renvoyés par le portail : l'application n'affiche qu'un seul ALL.
+    static func cleanGenres(_ list: [Genre]) -> [Genre] {
+        var ids = Set<String>()
+        var titles = Set<String>()
+        var out: [Genre] = []
+        for g in list {
+            let t = g.title.trimmingCharacters(in: .whitespacesAndNewlines)
+            if t.isEmpty { continue }
+            let norm = t.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: Locale(identifier: "fr_FR"))
+            if norm == "all" || norm == "tous" || norm == "tout" || norm == "toutes" || norm == "*" { continue }
+            if ids.contains(g.id) || titles.contains(norm) { continue }
+            ids.insert(g.id)
+            titles.insert(norm)
+            out.append(Genre(id: g.id, title: t))
+        }
+        return out
+    }
+
+    static let adultWords = ["adult", "xxx", "porn", "eroti", "18+", "x-rated", "for adults", "sexy", "hot girls"]
+
+    static func isAdultText(_ s: String) -> Bool {
+        let n = s.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: Locale(identifier: "fr_FR"))
+        return adultWords.contains { n.contains($0) }
+    }
+
+    private func isAdultGenreId(_ id: String) -> Bool {
+        let all = tvGenres + vodGenres + seriesGenres
+        if let g = all.first(where: { $0.id == id }) { return AppModel.isAdultText(g.title) }
+        return false
+    }
+
+    private func isAdultChannel(_ c: TVChannel) -> Bool {
+        if AppModel.isAdultText(c.name) { return true }
+        return isAdultGenreId(c.genreId)
+    }
+
+    private func isAdultItem(_ it: CatalogItem) -> Bool {
+        if it.badges.contains("ADULT") { return true }
+        if AppModel.isAdultText(it.age) { return true }
+        if AppModel.isAdultText(it.name) { return true }
+        if it.genres.contains(where: { AppModel.isAdultText($0) }) { return true }
+        return isAdultGenreId(it.provider)
+    }
+
+    private func visibleGenres(_ list: [Genre]) -> [Genre] {
+        if settings.adultFilter { return list.filter { !AppModel.isAdultText($0.title) } }
+        return list
+    }
+
+    // MARK: - Index des chaînes (navigation instantanée)
+
+    private func invalidateChannelCaches() {
+        var map: [String: [TVChannel]] = [:]
+        for ch in channels { map[ch.genreId, default: []].append(ch) }
+        channelsIndex = map
+        catChannelsMemo = [:]
     }
 
     // MARK: - Navigation
@@ -215,6 +328,27 @@ final class AppModel: ObservableObject {
         setupSource(refresh: true)
     }
 
+    /// Resynchronise une source précise : elle devient la source active puis
+    /// tout son catalogue est rechargé depuis le portail.
+    func resyncSource(_ id: String) {
+        guard sources.contains(where: { $0.id == id }) else { return }
+        if activeSourceId != id {
+            activeSourceId = id
+            UserDefaults.standard.set(id, forKey: "activeSource")
+        }
+        CatalogCache.remove(sourceId: id)
+        setupSource(refresh: true)
+    }
+
+    /// Déplace une source dans la liste (haut / bas).
+    func moveSource(_ id: String, by delta: Int) {
+        guard let i = sources.firstIndex(where: { $0.id == id }) else { return }
+        let j = i + delta
+        guard j >= 0, j < sources.count else { return }
+        sources.swapAt(i, j)
+        saveSources()
+    }
+
     /// Vide les données de la source précédente puis charge la nouvelle.
     /// - refresh == false (lancement) : on se contente du cache disque, sans
     ///   barre de chargement ni appel réseau (repli réseau seulement si aucun cache).
@@ -230,6 +364,7 @@ final class AppModel: ObservableObject {
         xtream = nil
         m3u = nil
         epgCache = [:]
+        streamCache = [:]
         tvGenres = []
         vodGenres = []
         seriesGenres = []
@@ -258,9 +393,9 @@ final class AppModel: ObservableObject {
             loadStatus = ""
             connected = true
             connectMessage = "Démo"
-            tvGenres = DemoData.tvGenres
-            vodGenres = DemoData.vodCats
-            seriesGenres = DemoData.seriesCats
+            tvGenres = AppModel.cleanGenres(DemoData.tvGenres)
+            vodGenres = AppModel.cleanGenres(DemoData.vodCats)
+            seriesGenres = AppModel.cleanGenres(DemoData.seriesCats)
             channels = AppModel.withNow(DemoData.channels())
             vodAll = DemoData.vodItems
             seriesAll = DemoData.seriesItems
@@ -289,15 +424,15 @@ final class AppModel: ObservableObject {
                 guard self.loadToken == token else { return }
                 guard let snap = snap else { return }
                 if self.channels.isEmpty {
-                    self.tvGenres = snap.tvGenres
+                    self.tvGenres = AppModel.cleanGenres(snap.tvGenres)
                     self.channels = snap.channels
                 }
                 if self.vodAll.isEmpty {
-                    self.vodGenres = snap.vodGenres
+                    self.vodGenres = AppModel.cleanGenres(snap.vodGenres)
                     self.vodAll = snap.vodAll
                 }
                 if self.seriesAll.isEmpty {
-                    self.seriesGenres = snap.seriesGenres
+                    self.seriesGenres = AppModel.cleanGenres(snap.seriesGenres)
                     self.seriesAll = snap.seriesAll
                 }
                 self.connected = true
@@ -405,9 +540,9 @@ final class AppModel: ObservableObject {
     private func applyGenres(_ token: UUID, tv: [Genre], vod: [Genre], series: [Genre]) {
         DispatchQueue.main.async {
             guard self.loadToken == token else { return }
-            if !tv.isEmpty || self.tvGenres.isEmpty { self.tvGenres = tv }
-            if !vod.isEmpty || self.vodGenres.isEmpty { self.vodGenres = vod }
-            if !series.isEmpty || self.seriesGenres.isEmpty { self.seriesGenres = series }
+            if !tv.isEmpty || self.tvGenres.isEmpty { self.tvGenres = AppModel.cleanGenres(tv) }
+            if !vod.isEmpty || self.vodGenres.isEmpty { self.vodGenres = AppModel.cleanGenres(vod) }
+            if !series.isEmpty || self.seriesGenres.isEmpty { self.seriesGenres = AppModel.cleanGenres(series) }
             if !self.silentRefresh {
                 self.loadProgress = max(self.loadProgress, 0.12)
                 self.loadStatus = "Catégories : \(tv.count) LIVE · \(vod.count) VOD · \(series.count) SERIE"
@@ -586,9 +721,9 @@ final class AppModel: ObservableObject {
                 DispatchQueue.main.async {
                     guard self.loadToken == token else { return }
                     self.channels = content.channels
-                    self.tvGenres = content.genres
+                    self.tvGenres = AppModel.cleanGenres(content.genres)
                     self.vodAll = content.vod
-                    self.vodGenres = content.vodGenres
+                    self.vodGenres = AppModel.cleanGenres(content.vodGenres)
                     self.seriesAll = []
                     self.seriesGenres = []
                     self.persistCache(src)
@@ -630,6 +765,7 @@ final class AppModel: ObservableObject {
         switch section {
         case "tv", "live":
             if favTV.contains(id) { favTV.remove(id) } else { favTV.insert(id) }
+            catChannelsMemo = [:]
         case "vod":
             if favVOD.contains(id) { favVOD.remove(id) } else { favVOD.insert(id) }
         default:
@@ -653,6 +789,7 @@ final class AppModel: ObservableObject {
         favVOD = []
         favSeries = []
         saveFavorites()
+        catChannelsMemo = [:]
     }
 
     // MARK: - Accueil
@@ -663,13 +800,18 @@ final class AppModel: ObservableObject {
             var rows: [HomeRow] = sources.map { s in
                 HomeRow(id: "src:" + s.id, title: s.name.isEmpty ? s.url : s.name, isCat: false)
             }
-            rows.append(HomeRow(id: "add", title: "+ NOUVELLE SOURCE", isCat: false))
-            rows.append(HomeRow(id: "edit", title: "MODIFIER LA SOURCE ACTIVE", isCat: false))
-            rows.append(HomeRow(id: "resync", title: "RESYNCHRONISER LA PLAYLISTE", isCat: false))
-            rows.append(HomeRow(id: "delete", title: "SUPPRIMER LA SOURCE ACTIVE", isCat: false))
+            rows.append(HomeRow(id: "add", title: "+ AJOUTER UNE SOURCE", isCat: false))
+            rows.append(HomeRow(id: "options", title: "OPTIONS", isCat: false))
             return rows
         case "reglages":
             return [
+                HomeRow(id: "reg_audio", title: "LANGUE AUDIO", isCat: false, value: settings.audioLabel),
+                HomeRow(id: "reg_sub", title: "SOUS-TITRES", isCat: false, value: settings.subtitlesLabel),
+                HomeRow(id: "reg_aspect", title: "FORMAT D'IMAGE", isCat: false, value: settings.aspectLabel),
+                HomeRow(id: "reg_picture", title: "MODE IMAGE", isCat: false, value: settings.pictureLabel),
+                HomeRow(id: "reg_buffer", title: "TAMPON / ANTI-FREEZE", isCat: false, value: settings.bufferLabel),
+                HomeRow(id: "reg_hwdec", title: "DÉCODAGE MATÉRIEL", isCat: false, value: settings.hardwareLabel),
+                HomeRow(id: "reg_adult", title: "FILTRE ANTI-ADULT", isCat: false, value: settings.adultLabel),
                 HomeRow(id: "apropos", title: "À PROPOS", isCat: false),
                 HomeRow(id: "support", title: "SUPPORT", isCat: false),
                 HomeRow(id: "clear", title: "VIDER LES FAVORIS", isCat: false),
@@ -680,8 +822,11 @@ final class AppModel: ObservableObject {
             var rows: [HomeRow] = [
                 HomeRow(id: "fav", title: "FAVORITE", isCat: false),
                 HomeRow(id: "*", title: "ALL", isCat: false),
+                HomeRow(id: "@today", title: "AJOUTÉS AUJOURD'HUI", isCat: false),
+                HomeRow(id: "@yesterday", title: "AJOUTÉS HIER", isCat: false),
+                HomeRow(id: "@week", title: "7 DERNIERS JOURS", isCat: false),
             ]
-            for g in genresFor(section) {
+            for g in visibleGenres(genresFor(section)) {
                 rows.append(HomeRow(id: g.id, title: g.title, isCat: true))
             }
             return rows
@@ -693,7 +838,7 @@ final class AppModel: ObservableObject {
             HomeRow(id: "fav", title: "FAVORITE", isCat: false),
             HomeRow(id: "*", title: "ALL", isCat: false),
         ]
-        for g in tvGenres {
+        for g in visibleGenres(tvGenres) {
             rows.append(HomeRow(id: g.id, title: g.title, isCat: true))
         }
         return rows
@@ -713,9 +858,18 @@ final class AppModel: ObservableObject {
     func tvCatRows() -> [HomeRow] { liveRows() }
 
     func channelsFor(_ catId: String) -> [TVChannel] {
-        if catId == "fav" { return channels.filter { favTV.contains($0.id) } }
-        if catId == "*" { return channels }
-        return channels.filter { $0.genreId == catId }
+        if let cached = catChannelsMemo[catId] { return cached }
+        var out: [TVChannel]
+        if catId == "fav" {
+            out = channels.filter { favTV.contains($0.id) }
+        } else if catId == "*" {
+            out = channels
+        } else {
+            out = channelsIndex[catId] ?? []
+        }
+        if settings.adultFilter { out = out.filter { !isAdultChannel($0) } }
+        catChannelsMemo[catId] = out
+        return out
     }
 
     func epgFor(_ ch: TVChannel) -> [EPGProgram] {
@@ -755,12 +909,39 @@ final class AppModel: ObservableObject {
     func itemsFor(section: String, catId: String) -> [CatalogItem] {
         if isDemo { return filterDemo(section: section, catId: catId) }
         let all = section == "vod" ? vodAll : seriesAll
+        var out: [CatalogItem]
         if catId == "fav" {
             let f = section == "vod" ? favVOD : favSeries
-            return all.filter { f.contains($0.id) }
+            out = all.filter { f.contains($0.id) }
+        } else if catId == "*" {
+            out = all
+        } else if catId.hasPrefix("@") {
+            out = addedFilter(all, catId)
+        } else {
+            out = all.filter { $0.provider == catId }
         }
-        if catId == "*" { return all }
-        return all.filter { $0.provider == catId }
+        if settings.adultFilter { out = out.filter { !isAdultItem($0) } }
+        return out
+    }
+
+    /// Filtre « ajoutés aujourd'hui / hier / 7 derniers jours » sur la date
+    /// d'ajout fournie par le portail.
+    private func addedFilter(_ items: [CatalogItem], _ key: String) -> [CatalogItem] {
+        let cal = Calendar.current
+        let now = Date()
+        let startToday = cal.startOfDay(for: now)
+        let startYesterday = cal.date(byAdding: .day, value: -1, to: startToday) ?? startToday
+        let startWeek = cal.date(byAdding: .day, value: -6, to: startToday) ?? startToday
+        return items.filter { it in
+            guard let a = it.added else { return false }
+            let d = Date(timeIntervalSince1970: TimeInterval(a))
+            switch key {
+            case "@today": return d >= startToday
+            case "@yesterday": return d >= startYesterday && d < startToday
+            case "@week": return d >= startWeek
+            default: return false
+            }
+        }
     }
 
     private func filterDemo(section: String, catId: String) -> [CatalogItem] {
@@ -770,6 +951,7 @@ final class AppModel: ObservableObject {
             return all.filter { f.contains($0.id) }
         }
         if catId == "*" { return all }
+        if catId.hasPrefix("@") { return addedFilter(all, catId) }
         if catId == "vn" || catId == "sn" { return all.filter { ($0.year ?? 0) >= 2025 } }
         if catId == "netflix" || catId == "prime" || catId == "paramount" || catId == "apple" {
             return all.filter { $0.provider == catId }
@@ -845,7 +1027,20 @@ final class AppModel: ObservableObject {
 
     // MARK: - Lecture
 
+    /// Résolution du lien de lecture, avec mémoire courte (90 s pour le direct,
+    /// 10 min pour la VOD) : le zapping et l'aperçu sont instantanés.
     func resolveStream(section: String, item: CatalogItem) async -> ResolvedStream? {
+        let key = section + "|" + item.id
+        if let cached = streamCache[key] {
+            let ttl: TimeInterval = (section == "tv" || section == "live") ? 90 : 600
+            if Date().timeIntervalSince(cached.at) < ttl { return cached.stream }
+        }
+        let stream = await resolveStreamUncached(section: section, item: item)
+        if let s = stream { streamCache[key] = (s, Date()) }
+        return stream
+    }
+
+    private func resolveStreamUncached(section: String, item: CatalogItem) async -> ResolvedStream? {
         if isDemo {
             if let u = Bundle.main.url(forResource: "demo", withExtension: "mp4") {
                 return ResolvedStream(url: u.absoluteString, headers: [:])
@@ -865,6 +1060,47 @@ final class AppModel: ObservableObject {
             return ResolvedStream(url: s, headers: [:])
         }
         return nil
+    }
+
+    /// Prépare en arrière-plan le lien des chaînes voisines : le zapping qui
+    /// suit n'attend plus la réponse du portail.
+    func prefetchChannels(_ list: [TVChannel], around id: String) {
+        guard list.count > 1, let i = list.firstIndex(where: { $0.id == id }) else { return }
+        let cands = [list[(i + 1) % list.count], list[(i - 1 + list.count) % list.count]]
+        prefetchItems(cands.map { CatalogItem(id: $0.id, name: $0.name, cmd: $0.cmd) }, section: "tv")
+    }
+
+    func prefetchItems(_ items: [CatalogItem], section: String) {
+        for it in items {
+            let key = section + "|" + it.id
+            if streamCache[key] != nil { continue }
+            Task { _ = await self.resolveStream(section: section, item: it) }
+        }
+    }
+
+    // MARK: - Reprise de lecture (VOD / épisodes)
+
+    private func loadResume() {
+        let d = UserDefaults.standard.dictionary(forKey: "resume.positions") ?? [:]
+        resumeMap = [:]
+        for (k, v) in d { if let n = v as? Double { resumeMap[k] = n } }
+    }
+
+    func resumePosition(for key: String) -> Double {
+        guard !key.isEmpty else { return 0 }
+        return resumeMap[key] ?? 0
+    }
+
+    func saveResume(for key: String, seconds: Double) {
+        guard !key.isEmpty, seconds > 5 else { return }
+        resumeMap[key] = seconds
+        UserDefaults.standard.set(resumeMap, forKey: "resume.positions")
+    }
+
+    func clearResume(for key: String) {
+        guard !key.isEmpty, resumeMap[key] != nil else { return }
+        resumeMap.removeValue(forKey: key)
+        UserDefaults.standard.set(resumeMap, forKey: "resume.positions")
     }
 
     func playChannel(_ list: [TVChannel], index: Int) {

@@ -4,6 +4,10 @@ import SwiftUI
 struct StbEmuTVApp: App {
     @StateObject private var app = AppModel()
 
+    init() {
+        AudioSessionSetup.configure()
+    }
+
     var body: some Scene {
         WindowGroup {
             RootView()
@@ -56,6 +60,10 @@ struct RootView: View {
             InfoView(view: view)
         case .sourceForm(let id):
             SourceFormView(sourceId: id)
+        case .sourcesOptions:
+            SourcesOptionsView()
+        case .sourceMenu(let id):
+            SourceMenuView(sourceId: id)
         }
     }
 }

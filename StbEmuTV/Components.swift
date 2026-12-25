@@ -94,6 +94,7 @@ struct RowView: View {
     var width: CGFloat = 660
     var height: CGFloat = 81
     var fontSize: CGFloat = 25.5
+    var value: String = ""
 
     var body: some View {
         HStack(spacing: 13.5) {
@@ -108,6 +109,12 @@ struct RowView: View {
                 .lineLimit(1)
                 .foregroundColor(selected ? Theme.selText : .white)
             Spacer(minLength: 0)
+            if !value.isEmpty {
+                Text(value)
+                    .font(.system(size: 21, weight: .semibold))
+                    .lineLimit(1)
+                    .foregroundColor(selected ? Theme.selText.opacity(0.85) : Color(hex: 0xCFE2FF))
+            }
             if showStar {
                 Image(systemName: isFav ? "star.fill" : "star")
                     .font(.system(size: 25.5, weight: .medium))

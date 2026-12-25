@@ -52,6 +52,12 @@ struct TvView: View {
         return catTitle
     }
 
+    private var panelList: [TVChannel] {
+        if mode == .channels { return channels }
+        if sel >= 0, sel < cats.count { return app.channelsFor(cats[sel].id) }
+        return []
+    }
+
     private var panelChannel: TVChannel? {
         if mode == .channels {
             let list = channels
@@ -146,6 +152,7 @@ struct TvView: View {
         // On ne coupe pas l'aperçu ici : il continue jusqu'à ce que le nouveau
         // flux soit prêt à s'ouvrir (un seul arrêt au lieu d'un par déplacement).
         let wanted = key
+        let list = panelList
         let payload = CatalogItem(id: c.id, name: c.name, cmd: c.cmd)
         // Petit délai : un défilement rapide des chaînes ne lance qu'une seule
         // résolution de lien, celle où le curseur s'arrête.
@@ -160,7 +167,8 @@ struct TvView: View {
                     self.previewEngine.stop()
                     return
                 }
-                self.previewEngine.open(url: s.url, headers: s.headers, live: true)
+                self.previewEngine.open(url: s.url, headers: s.headers, live: true, settings: self.app.settings)
+                self.app.prefetchChannels(list, around: c.id)
             }
         }
     }
@@ -325,28 +333,7 @@ struct TvView: View {
         let programs = panelPrograms
         let now = Date().timeIntervalSince1970
         return VStack(alignment: .leading, spacing: 0) {
-            ZStack {
-                Color(hex: 0x061A52)
-                if !previewKey.isEmpty {
-                    VLCSurface(engine: previewEngine)
-                    if !previewEngine.started {
-                        if let f = previewEngine.failure {
-                            Text(f)
-                                .font(.system(size: 24, weight: .semibold))
-                                .foregroundColor(.white)
-                                .padding(18)
-                                .background(RoundedRectangle(cornerRadius: 12).fill(Color.black.opacity(0.55)))
-                        } else {
-                            ProgressView()
-                        }
-                    }
-                } else if let ui = loadBundleImage("banner", ext: "jpg") {
-                    Image(uiImage: ui).resizable().scaledToFill()
-                }
-            }
-            .frame(width: 1059, height: 597)
-            .clipped()
-            .clipShape(RoundedRectangle(cornerRadius: 6))
+            PreviewPane(engine: previewEngine, active: !previewKey.isEmpty)
 
             if let c = ch {
                 Text(c.name)
@@ -527,5 +514,38 @@ struct CatchupSheet: View {
         .padding(60)
         .background(Color(hex: 0x08206E).ignoresSafeArea())
         .onExitCommand { dismiss() }
+    }
+}
+
+
+/// Aperçu vidéo isolé : seul ce petit écran observe le moteur VLC, donc ses
+/// mises à jour (démarrage, tampon, erreur) ne redessinent pas toute la liste.
+struct PreviewPane: View {
+    @ObservedObject var engine: VLCEngine
+    let active: Bool
+
+    var body: some View {
+        ZStack {
+            Color(hex: 0x061A52)
+            if active {
+                VLCSurface(engine: engine)
+                if !engine.started {
+                    if let f = engine.failure {
+                        Text(f)
+                            .font(.system(size: 24, weight: .semibold))
+                            .foregroundColor(.white)
+                            .padding(18)
+                            .background(RoundedRectangle(cornerRadius: 12).fill(Color.black.opacity(0.55)))
+                    } else {
+                        ProgressView()
+                    }
+                }
+            } else if let ui = loadBundleImage("banner", ext: "jpg") {
+                Image(uiImage: ui).resizable().scaledToFill()
+            }
+        }
+        .frame(width: 1059, height: 597)
+        .clipped()
+        .clipShape(RoundedRectangle(cornerRadius: 6))
     }
 }
