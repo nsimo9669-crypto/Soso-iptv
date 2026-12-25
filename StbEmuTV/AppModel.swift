@@ -106,8 +106,18 @@ final class AppModel: ObservableObject {
         set { clientsLock.lock(); _demoActif = newValue; clientsLock.unlock() }
     }
     private var epgCache: [String: [EPGProgram]] = [:]
-    private var epgPending = Set<String>()
+    private var epgLastFetch: [String: Date] = [:]
     private var epgAttempts: [String: Int] = [:]
+
+    /// Vérifie si l'EPG est en cache et récent (max 15 min)
+    func isEPGCached(ch: TVChannel, maxAge: TimeInterval = 900) -> Bool {
+        let now = Date().timeIntervalSince1970
+        if let last = epgLastFetch[ch.id], now - last.timeIntervalSince1970 < maxAge,
+           let cached = epgCache[ch.id], !cached.isEmpty {
+            return true
+        }
+        return false
+    }
     private var epgRetryTasks: [String: DispatchWorkItem] = [:]
     private let tokenLock = NSLock()
     private var _loadToken = UUID()

@@ -129,7 +129,7 @@ struct PlayerView: View {
 
     private var reprisePrompt: some View {
         VStack(spacing: 26) {
-            Text("Reprendre la lecture ?")
+            Text(item.resumeKey.isEmpty ? "Lecture ?" : "Reprendre la lecture ?")
                 .font(.system(size: 40, weight: .bold))
                 .foregroundColor(.white)
             Text(item.title)
@@ -137,9 +137,15 @@ struct PlayerView: View {
                 .foregroundColor(.white.opacity(0.82))
                 .lineLimit(2)
                 .multilineTextAlignment(.center)
-            Text("Tu t'étais arrêté à \(timeString(repriseCible)).")
-                .font(.system(size: 22, weight: .medium))
-                .foregroundColor(Color(hex: 0xCFE2FF))
+            if !item.resumeKey.isEmpty, repriseCible > 10 {
+                Text("Position détectée : \(timeString(repriseCible))")
+                    .font(.system(size: 22, weight: .medium))
+                    .foregroundColor(Color(hex: 0xCFE2FF))
+            } else {
+                Text("Lecture depuis le début.")
+                    .font(.system(size: 22, weight: .medium))
+                    .foregroundColor(.white.opacity(0.6))
+            }
             HStack(spacing: 26) {
                 Button {
                     validerReprise(true)
@@ -733,16 +739,11 @@ struct PlayerView: View {
     }
 
     private func prefetchNeighbours() {
-        guard channels.count > 2 else { return }
-        var cibles: [PlayerChannel] = []
-        // Trois chaînes de chaque côté : un zapping rapide n'attend plus le portail.
-        for d in 1...3 {
-            let a = channels[(idx + d) % channels.count]
-            let b = channels[(idx - d + channels.count) % channels.count]
-            if !cibles.contains(where: { $0.id == a.id }) { cibles.append(a) }
-            if !cibles.contains(where: { $0.id == b.id }) { cibles.append(b) }
-        }
-        let items = cibles.map { CatalogItem(id: $0.id, name: $0.title, cmd: $0.cmd) }
+        guard channels.count > 1 else { return }
+        // Zero-Wait Zapping : Pré-résolution immédiate des chaînes adjacentes
+        let nextCh = channels[(idx + 1) % channels.count]
+        let prevCh = channels[(idx - 1 + channels.count) % channels.count]
+        let items = [nextCh, prevCh].map { CatalogItem(id: $0.id, name: $0.title, cmd: $0.cmd) }
         app.prefetchItems(items, section: "tv")
     }
 
@@ -810,13 +811,15 @@ struct PlayerView: View {
             }
         case .up:
             if !showOsd {
+                // Premier HAUT : Affiche le bandeau
                 toggleMenu()
+            } else if menuSel == -1 {
+                // Deuxième HAUT : Entre dans le menu d'options
+                menuSel = 0
+                showOsdTemporarily(seconds: 15)
             } else if menuSel > 0 {
                 menuSel -= 1
-                showOsdTemporarily(seconds: 10)
-            } else if menuSel == 0 {
-                menuSel = -1
-                showOsdTemporarily(seconds: 10)
+                showOsdTemporarily(seconds: 15)
             } else {
                 hideOsd()
             }
