@@ -19,12 +19,12 @@ struct HomeView: View {
             } label: {
                 ZStack(alignment: .topLeading) {
                     Color.clear
-                        .frame(width: 1280, height: 720)
+                        .frame(width: 1920, height: 1080)
                         .contentShape(Rectangle())
                     listPanel
                     tabBar
                 }
-                .frame(width: 1280, height: 720, alignment: .topLeading)
+                .frame(width: 1920, height: 1080, alignment: .topLeading)
                 .contentShape(Rectangle())
             }
             .buttonStyle(PlainButtonStyle())
@@ -32,7 +32,7 @@ struct HomeView: View {
             .focusEffectDisabled()
             .onMoveCommand { dir in move(dir) }
         }
-        .frame(width: 1280, height: 720, alignment: .topLeading)
+        .frame(width: 1920, height: 1080, alignment: .topLeading)
         .onExitCommand { app.back() }
         .onAppear {
             clampSel()
@@ -62,8 +62,8 @@ struct HomeView: View {
         let end = min(total, start + visibleCount)
         let slice: [HomeRow] = start < end ? Array(all[start..<end]) : []
         return ZStack(alignment: .top) {
-            RoundedRectangle(cornerRadius: 10).fill(Color(hex: 0x08206E, alpha: 0.40))
-            VStack(spacing: 10) {
+            RoundedRectangle(cornerRadius: 15).fill(Color(hex: 0x08206E, alpha: 0.40))
+            VStack(spacing: 15) {
                 ForEach(Array(slice.enumerated()), id: \.element.id) { off, r in
                     let idx = start + off
                     RowView(title: r.title,
@@ -74,11 +74,11 @@ struct HomeView: View {
                 }
                 Spacer(minLength: 0)
             }
-            .padding(10)
+            .padding(15)
         }
-        .frame(width: 460, height: 464, alignment: .top)
-        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color(hex: 0x5A96FF, alpha: 0.20), lineWidth: 1))
-        .offset(x: 410, y: 44)
+        .frame(width: 690, height: 696, alignment: .top)
+        .overlay(RoundedRectangle(cornerRadius: 15).stroke(Color(hex: 0x5A96FF, alpha: 0.20), lineWidth: 1.5))
+        .offset(x: 615, y: 66)
     }
 
     private func rowIsFav(_ r: HomeRow) -> Bool {
@@ -97,9 +97,9 @@ struct HomeView: View {
         let idx = list.firstIndex(of: app.section) ?? 0
         let prev = list[(idx - 1 + n) % n]
         let next = list[(idx + 1) % n]
-        let tileW: CGFloat = 300
-        let tileH: CGFloat = 118
-        let gap: CGFloat = 26
+        let tileW: CGFloat = 450
+        let tileH: CGFloat = 177
+        let gap: CGFloat = 39
         return ZStack {
             tabTile(prev, active: false)
                 .scaleEffect(0.88)
@@ -112,18 +112,18 @@ struct HomeView: View {
                 .opacity(0.55)
                 .offset(x: tileW + gap)
         }
-        .frame(width: 1280, height: tileH)
-        .offset(y: 720 - 30 - tileH)
+        .frame(width: 1920, height: tileH)
+        .offset(y: 1080 - 45 - tileH)
         .animation(.easeOut(duration: 0.18), value: app.section)
     }
 
     private func tabTile(_ id: String, active: Bool) -> some View {
         let label = AppModel.tileLabel(id)
         let imgName = AppModel.tileImage(id)
-        let fontSize: CGFloat = label.count > 6 ? 22 : (label.count > 4 ? 27 : 32)
+        let fontSize: CGFloat = label.count > 6 ? 33 : (label.count > 4 ? 40.5 : 48)
         return ZStack {
             if let ui = UIImage(named: imgName) ?? loadBundleImage(imgName, ext: "png") {
-                Image(uiImage: ui).resizable().scaledToFill().frame(width: 300, height: 118).clipped()
+                Image(uiImage: ui).resizable().scaledToFill().frame(width: 450, height: 177).clipped()
             } else {
                 Color(hex: 0x1B5FE3)
             }
@@ -134,10 +134,10 @@ struct HomeView: View {
                 .foregroundColor(.white)
                 .shadow(color: .black.opacity(0.7), radius: 5, x: 0, y: 2)
         }
-        .frame(width: 300, height: 118)
-        .clipShape(RoundedRectangle(cornerRadius: 10))
+        .frame(width: 450, height: 177)
+        .clipShape(RoundedRectangle(cornerRadius: 15))
         .overlay(
-            RoundedRectangle(cornerRadius: 10)
+            RoundedRectangle(cornerRadius: 15)
                 .stroke(active ? Color.white : Color(hex: 0x3C82FF, alpha: 0.35),
                         lineWidth: active ? 3.5 : 1.5)
         )
@@ -183,6 +183,8 @@ struct HomeView: View {
                 if let cur = app.currentSource {
                     app.go(.sourceForm(id: cur.id))
                 }
+            } else if r.id == "resync" {
+                app.resyncSource()
             } else if r.id == "delete" {
                 if app.sources.count <= 1 {
                     return

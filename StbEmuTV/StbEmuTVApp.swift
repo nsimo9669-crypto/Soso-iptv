@@ -16,29 +16,25 @@ struct RootView: View {
     @EnvironmentObject var app: AppModel
 
     var body: some View {
-        GeometryReader { geo in
-            let scale = geo.size.width / 1280
+        ZStack(alignment: .topLeading) {
+            Color(hex: 0x02071C)
             ZStack(alignment: .topLeading) {
-                Color(hex: 0x02071C)
-                ZStack(alignment: .topLeading) {
-                    BgView()
-                        .frame(width: 1280, height: 720)
-                    screen
-                    ClockView()
-                    Text("30702.3.18")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundColor(.white.opacity(0.42))
-                        .position(x: 1280 - 72, y: 720 - 14)
-                    if app.loading {
-                        ProgressBarView(progress: app.loadProgress, status: app.loadStatus, width: 560)
-                            .position(x: 640, y: 34)
-                    }
+                BgView()
+                    .frame(width: 1920, height: 1080)
+                screen
+                ClockView()
+                Text("30702.3.18")
+                    .font(.system(size: 19.5, weight: .semibold))
+                    .foregroundColor(.white.opacity(0.42))
+                    .position(x: 1920 - 108, y: 1080 - 21)
+                if app.loading {
+                    ProgressBarView(progress: app.loadProgress, status: app.loadStatus, width: 840)
+                        .position(x: 960, y: 51)
                 }
-                .frame(width: 1280, height: 720, alignment: .topLeading)
-                .scaleEffect(scale, anchor: .topLeading)
             }
-            .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
+            .frame(width: 1920, height: 1080, alignment: .topLeading)
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .ignoresSafeArea()
         .fullScreenCover(item: $app.player) { item in
             PlayerView(item: item)

@@ -437,7 +437,7 @@ final class StalkerClient {
                            desc: str(e["description"]), cmd: cmd, seasons: [], provider: provider)
     }
 
-    private func rowsAllGenres(type: String, genres: [Genre]) async -> [[String: Any]] {
+    private func rowsAllGenres(type: String, genres: [Genre], progress: ((Int) -> Void)? = nil) async -> [[String: Any]] {
         var rows: [[String: Any]] = []
         var seen = Set<String>()
 
@@ -452,9 +452,11 @@ final class StalkerClient {
 
         let main = await pagedRows(type: type, genre: "*", category: nil)
         merge(main.rows)
+        progress?(rows.count)
         let announced = main.announced
         if main.rows.isEmpty {
             merge((await pagedRows(type: type, genre: nil, category: "*")).rows)
+            progress?(rows.count)
         }
         if rows.isEmpty || (announced > 0 && rows.count < announced) {
             let ids = genres.map { $0.id }
@@ -481,20 +483,21 @@ final class StalkerClient {
                 }
                 for p in packs { merge(p) }
                 index += slice.count
+                progress?(rows.count)
             }
         }
         return rows
     }
 
-    func loadCatalog(section: String, genres: [Genre]) async -> [CatalogItem] {
+    func loadCatalog(section: String, genres: [Genre], progress: ((Int) -> Void)? = nil) async -> [CatalogItem] {
         await ensureSession()
-        var rows = await rowsAllGenres(type: section, genres: genres)
+        var rows = await rowsAllGenres(type: section, genres: genres, progress: progress)
         if section == "vod" {
             let filtered = rows.filter { Int(num($0["is_series"])) != 1 }
             return filtered.compactMap { catalogItem($0, section: section) }
         }
         if section == "series" && rows.isEmpty {
-            let vodRows = await rowsAllGenres(type: "vod", genres: [])
+            let vodRows = await rowsAllGenres(type: "vod", genres: [], progress: progress)
             rows = vodRows.filter { Int(num($0["is_series"])) == 1 }
         }
         return rows.compactMap { catalogItem($0, section: section) }

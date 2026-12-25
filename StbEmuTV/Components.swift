@@ -24,10 +24,10 @@ struct ClockView: View {
     var body: some View {
         TimelineView(.periodic(from: Date(), by: 30)) { _ in
             Text(clockNow())
-                .font(.system(size: 15, weight: .semibold))
+                .font(.system(size: 22.5, weight: .semibold))
                 .foregroundColor(.white)
                 .shadow(color: .black.opacity(0.35), radius: 2, x: 0, y: 1)
-                .position(x: 1280 - 60, y: 26)
+                .position(x: 1920 - 90, y: 39)
         }
     }
 }
@@ -35,15 +35,15 @@ struct ClockView: View {
 // MARK: - Petits éléments
 
 struct CatIcon: View {
-    var size: CGFloat = 18
+    var size: CGFloat = 27
     var color: Color = .white
     var body: some View {
         HStack(spacing: size * 0.06) {
             Circle()
-                .stroke(color, lineWidth: 1.6)
+                .stroke(color, lineWidth: 2.4)
                 .frame(width: size * 0.72, height: size * 0.72)
             Circle()
-                .stroke(color, lineWidth: 1.6)
+                .stroke(color, lineWidth: 2.4)
                 .frame(width: size * 0.72, height: size * 0.72)
         }
         .frame(width: size * 1.5, height: size)
@@ -55,22 +55,22 @@ struct HeaderView: View {
     let title: String
 
     var body: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 9) {
             Text(section + " /")
-                .font(.system(size: 24, weight: .semibold))
+                .font(.system(size: 36, weight: .semibold))
                 .foregroundColor(.white)
             if !title.isEmpty {
-                CatIcon(size: 20, color: .white)
-                Text("|").font(.system(size: 22, weight: .semibold)).foregroundColor(.white.opacity(0.85))
+                CatIcon(size: 30, color: .white)
+                Text("|").font(.system(size: 33, weight: .semibold)).foregroundColor(.white.opacity(0.85))
                 Text(title)
-                    .font(.system(size: 21, weight: .semibold))
+                    .font(.system(size: 31.5, weight: .semibold))
                     .foregroundColor(.white)
                     .lineLimit(1)
             }
             Spacer(minLength: 0)
         }
-        .frame(width: 1060, height: 30, alignment: .leading)
-        .offset(x: 150, y: 46)
+        .frame(width: 1590, height: 45, alignment: .leading)
+        .offset(x: 225, y: 69)
     }
 }
 
@@ -82,16 +82,16 @@ struct RowView: View {
     var showStar: Bool = true
     var isFav: Bool = false
     var selected: Bool = false
-    var width: CGFloat = 440
-    var height: CGFloat = 54
-    var fontSize: CGFloat = 17
+    var width: CGFloat = 660
+    var height: CGFloat = 81
+    var fontSize: CGFloat = 25.5
 
     var body: some View {
-        HStack(spacing: 9) {
+        HStack(spacing: 13.5) {
             if showCat {
-                CatIcon(size: 20, color: selected ? Theme.selText : .white)
+                CatIcon(size: 30, color: selected ? Theme.selText : .white)
                 Text("|")
-                    .font(.system(size: 17, weight: .semibold))
+                    .font(.system(size: 25.5, weight: .semibold))
                     .foregroundColor(selected ? Theme.selText : .white.opacity(0.85))
             }
             Text(title)
@@ -101,20 +101,20 @@ struct RowView: View {
             Spacer(minLength: 0)
             if showStar {
                 Image(systemName: isFav ? "star.fill" : "star")
-                    .font(.system(size: 17, weight: .medium))
+                    .font(.system(size: 25.5, weight: .medium))
                     .foregroundColor(isFav ? Theme.gold : (selected ? Color(hex: 0x9DB0CF) : Color(hex: 0xCFE2FF)))
             }
         }
-        .padding(.horizontal, 14)
+        .padding(.horizontal, 21)
         .frame(width: width, height: height)
         .background(
-            RoundedRectangle(cornerRadius: 5)
+            RoundedRectangle(cornerRadius: 7.5)
                 .fill(LinearGradient(colors: selected ? [Color.white, Color(hex: 0xEEF4FF)] : [Color(hex: 0x2477F5), Color(hex: 0x1B5FE3), Color(hex: 0x1548BD)],
                                      startPoint: .leading, endPoint: .trailing))
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 5)
-                .stroke(selected ? Color.clear : Color(hex: 0x82B9FF, alpha: 0.25), lineWidth: 1)
+            RoundedRectangle(cornerRadius: 7.5)
+                .stroke(selected ? Color.clear : Color(hex: 0x82B9FF, alpha: 0.25), lineWidth: 1.5)
         )
     }
 }
@@ -129,27 +129,27 @@ struct ToolButton: View {
 
     var body: some View {
         Button(action: action) {
-            VStack(spacing: 5) {
+            VStack(spacing: 7.5) {
                 Image(systemName: symbol)
-                    .font(.system(size: 22, weight: .semibold))
+                    .font(.system(size: 33, weight: .semibold))
                 Text(label)
-                    .font(.system(size: 11, weight: .semibold))
+                    .font(.system(size: 16.5, weight: .semibold))
                     .lineLimit(1)
             }
-            .frame(width: 76, height: 76)
+            .frame(width: 114, height: 114)
             .foregroundColor(focused ? Theme.selText : .white)
             .background(
                 Group {
                     if focused {
-                        RoundedRectangle(cornerRadius: 7).fill(Color.white)
+                        RoundedRectangle(cornerRadius: 10.5).fill(Color.white)
                     } else {
-                        RoundedRectangle(cornerRadius: 7).fill(
+                        RoundedRectangle(cornerRadius: 10.5).fill(
                             LinearGradient(colors: [Color(hex: 0x1A54D6, alpha: 0.78), Color(hex: 0x0D2F8C, alpha: 0.78)],
                                            startPoint: .top, endPoint: .bottom))
                     }
                 }
             )
-            .overlay(RoundedRectangle(cornerRadius: 7).stroke(Color(hex: 0x78AAFF, alpha: 0.25), lineWidth: 1))
+            .overlay(RoundedRectangle(cornerRadius: 10.5).stroke(Color(hex: 0x78AAFF, alpha: 0.25), lineWidth: 1.5))
         }
         .buttonStyle(PlainButtonStyle())
     }
@@ -163,27 +163,27 @@ struct ToolTile: View {
     let focused: Bool
 
     var body: some View {
-        VStack(spacing: 5) {
+        VStack(spacing: 7.5) {
             Image(systemName: symbol)
-                .font(.system(size: 22, weight: .semibold))
+                .font(.system(size: 33, weight: .semibold))
             Text(label)
-                .font(.system(size: 11, weight: .semibold))
+                .font(.system(size: 16.5, weight: .semibold))
                 .lineLimit(1)
         }
-        .frame(width: 76, height: 76)
+        .frame(width: 114, height: 114)
         .foregroundColor(focused ? Theme.selText : .white)
         .background(
             Group {
                 if focused {
-                    RoundedRectangle(cornerRadius: 7).fill(Color.white)
+                    RoundedRectangle(cornerRadius: 10.5).fill(Color.white)
                 } else {
-                    RoundedRectangle(cornerRadius: 7).fill(
+                    RoundedRectangle(cornerRadius: 10.5).fill(
                         LinearGradient(colors: [Color(hex: 0x1A54D6, alpha: 0.78), Color(hex: 0x0D2F8C, alpha: 0.78)],
                                        startPoint: .top, endPoint: .bottom))
                 }
             }
         )
-        .overlay(RoundedRectangle(cornerRadius: 7).stroke(Color(hex: 0x78AAFF, alpha: 0.25), lineWidth: 1))
+        .overlay(RoundedRectangle(cornerRadius: 10.5).stroke(Color(hex: 0x78AAFF, alpha: 0.25), lineWidth: 1.5))
     }
 }
 
@@ -194,9 +194,9 @@ struct PosterView: View {
     var selected: Bool = false
     var favorite: Bool = false
     var showBadge: Bool = true
-    var width: CGFloat = 132
-    var height: CGFloat = 182
-    var corner: CGFloat = 6
+    var width: CGFloat = 198
+    var height: CGFloat = 273
+    var corner: CGFloat = 9
 
     var body: some View {
         ZStack(alignment: .topLeading) {
@@ -213,27 +213,27 @@ struct PosterView: View {
             }
             if showBadge && !item.badge.isEmpty {
                 Text(item.badge)
-                    .font(.system(size: 9, weight: .bold))
+                    .font(.system(size: 13.5, weight: .bold))
                     .foregroundColor(.white)
-                    .padding(.horizontal, 5)
-                    .padding(.vertical, 2)
-                    .background(RoundedRectangle(cornerRadius: 3).fill(Color.black.opacity(0.62)))
-                    .padding(.top, 6)
-                    .padding(.leading, 6)
+                    .padding(.horizontal, 7.5)
+                    .padding(.vertical, 3)
+                    .background(RoundedRectangle(cornerRadius: 4.5).fill(Color.black.opacity(0.62)))
+                    .padding(.top, 9)
+                    .padding(.leading, 9)
             }
             Image(systemName: favorite ? "star.fill" : "star")
-                .font(.system(size: 13, weight: .bold))
+                .font(.system(size: 19.5, weight: .bold))
                 .foregroundColor(favorite ? Theme.gold : .white)
                 .shadow(color: .black.opacity(0.6), radius: 1, x: 0, y: 1)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
-                .padding(.top, 5)
-                .padding(.trailing, 5)
+                .padding(.top, 7.5)
+                .padding(.trailing, 7.5)
         }
         .frame(width: width, height: height)
         .clipShape(RoundedRectangle(cornerRadius: corner))
         .overlay(
             RoundedRectangle(cornerRadius: corner)
-                .stroke(selected ? Color.white : Color.clear, lineWidth: 3)
+                .stroke(selected ? Color.white : Color.clear, lineWidth: 4.5)
         )
         .scaleEffect(selected ? 1.04 : 1.0)
     }
@@ -242,20 +242,20 @@ struct PosterView: View {
         let c = paletteColors(item.name)
         return ZStack(alignment: .bottomLeading) {
             LinearGradient(colors: [c[0], c[1], c[2]], startPoint: .topLeading, endPoint: .bottomTrailing)
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: 6) {
                 if let y = item.year {
                     Text(String(y))
-                        .font(.system(size: 10, weight: .semibold))
+                        .font(.system(size: 15, weight: .semibold))
                         .foregroundColor(.white.opacity(0.8))
                 }
                 Text(item.name.uppercased())
-                    .font(.system(size: 13, weight: .bold))
+                    .font(.system(size: 19.5, weight: .bold))
                     .foregroundColor(.white)
                     .lineLimit(4)
                     .multilineTextAlignment(.leading)
                     .shadow(color: .black.opacity(0.7), radius: 3, x: 0, y: 1)
             }
-            .padding(8)
+            .padding(12)
         }
         .frame(width: width, height: height)
     }
@@ -268,18 +268,18 @@ struct EpgRow: View {
     var live: Bool = false
 
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 12) {
             Text(epgClock(program.start))
-                .font(.system(size: 17, weight: .semibold))
+                .font(.system(size: 25.5, weight: .semibold))
                 .foregroundColor(.white)
-                .frame(width: 52, alignment: .leading)
+                .frame(width: 78, alignment: .leading)
             Text(program.title)
-                .font(.system(size: 17, weight: live ? .bold : .semibold))
+                .font(.system(size: 25.5, weight: live ? .bold : .semibold))
                 .foregroundColor(.white)
                 .lineLimit(1)
             Spacer(minLength: 0)
         }
-        .frame(width: 706, alignment: .leading)
+        .frame(width: 1059, alignment: .leading)
     }
 }
 
@@ -288,22 +288,22 @@ struct EpgRow: View {
 struct ProgressBarView: View {
     let progress: Double
     let status: String
-    var width: CGFloat = 560
+    var width: CGFloat = 840
 
     var body: some View {
         let p = max(0.0, min(1.0, progress))
-        return VStack(spacing: 8) {
+        return VStack(spacing: 12) {
             ZStack(alignment: .leading) {
                 Capsule()
                     .fill(Color.white.opacity(0.22))
-                    .frame(width: width, height: 10)
+                    .frame(width: width, height: 15)
                 Capsule()
                     .fill(Color.white)
-                    .frame(width: max(8, width * CGFloat(p)), height: 10)
+                    .frame(width: max(12, width * CGFloat(p)), height: 15)
             }
             if !status.isEmpty {
                 Text(status)
-                    .font(.system(size: 15, weight: .semibold))
+                    .font(.system(size: 22.5, weight: .semibold))
                     .foregroundColor(.white)
                     .lineLimit(1)
             }

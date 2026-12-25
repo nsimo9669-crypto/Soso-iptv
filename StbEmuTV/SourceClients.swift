@@ -29,13 +29,55 @@ final class XtreamClient {
     let user: String
     let pass: String
 
-    init(source: Source) {
-        var b = source.url.trimmingCharacters(in: .whitespacesAndNewlines)
+    private static let session: URLSession = {
+        let c = URLSessionConfiguration.default
+        c.timeoutIntervalForRequest = 120
+        c.timeoutIntervalForResource = 300
+        c.requestCachePolicy = .reloadIgnoringLocalCacheData
+        return URLSession(configuration: c)
+    }()
+
+    init(base: String, user: String, pass: String) {
+        var b = base.trimmingCharacters(in: .whitespacesAndNewlines)
         while b.hasSuffix("/") { b.removeLast() }
         if !b.lowercased().hasPrefix("http") { b = "http://" + b }
-        base = b
-        user = source.user
-        pass = source.pass
+        self.base = b
+        self.user = user
+        self.pass = pass
+    }
+
+    convenience init(source: Source) {
+        var base = source.url.trimmingCharacters(in: .whitespacesAndNewlines)
+        var user = source.user
+        var pass = source.pass
+        if let comps = URLComponents(string: base), let scheme = comps.scheme, let host = comps.host {
+            if let u = comps.queryItems?.first(where: { $0.name == "username" })?.value, !u.isEmpty { user = u }
+            if let p = comps.queryItems?.first(where: { $0.name == "password" })?.value, !p.isEmpty { pass = p }
+            let path = comps.path.lowercased()
+            if path.contains("player_api.php") || path.contains("get.php") || path.contains("portal.php") || !path.isEmpty {
+                var root = scheme + "://" + host
+                if let port = comps.port { root += ":\(port)" }
+                base = root
+            }
+        }
+        self.init(base: base, user: user, pass: pass)
+    }
+
+    /// Reconnaît un lien de playlist Xtream (`get.php?username=…&password=…`
+    /// ou `player_api.php`) : on passe alors par l'API JSON (rapide, avec VOD
+    /// et séries) au lieu de télécharger une gigantesque liste M3U.
+    static func fromPlaylistURL(_ raw: String) -> XtreamClient? {
+        let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let comps = URLComponents(string: text),
+              let scheme = comps.scheme, let host = comps.host else { return nil }
+        let path = comps.path.lowercased()
+        guard path.contains("get.php") || path.contains("player_api.php") else { return nil }
+        let items = comps.queryItems ?? []
+        guard let user = items.first(where: { $0.name == "username" })?.value, !user.isEmpty,
+              let pass = items.first(where: { $0.name == "password" })?.value, !pass.isEmpty else { return nil }
+        var root = scheme + "://" + host
+        if let port = comps.port { root += ":\(port)" }
+        return XtreamClient(base: root, user: user, pass: pass)
     }
 
     private func api(_ action: String, extra: String = "") async throws -> Any {
@@ -44,8 +86,8 @@ final class XtreamClient {
         if !extra.isEmpty { s += "&" + extra }
         guard let url = URL(string: s) else { throw StalkerError.badURL }
         var req = URLRequest(url: url)
-        req.timeoutInterval = 25
-        let (data, _) = try await URLSession.shared.data(for: req)
+        req.timeoutInterval = 120
+        let (data, _) = try await XtreamClient.session.data(for: req)
         return try JSONSerialization.jsonObject(with: data, options: [])
     }
 
@@ -216,12 +258,19 @@ final class M3uClient {
         self.urlString = urlString
     }
 
+    private static let session: URLSession = {
+        let c = URLSessionConfiguration.default
+        c.timeoutIntervalForRequest = 120
+        c.timeoutIntervalForResource = 300
+        return URLSession(configuration: c)
+    }()
+
     func load() async throws -> M3uContent {
         guard let url = URL(string: urlString) else { throw StalkerError.badURL }
         var req = URLRequest(url: url)
-        req.timeoutInterval = 30
+        req.timeoutInterval = 120
         req.setValue("Mozilla/5.0 (AppleTV)", forHTTPHeaderField: "User-Agent")
-        let (data, _) = try await URLSession.shared.data(for: req)
+        let (data, _) = try await M3uClient.session.data(for: req)
         let text = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .isoLatin1) ?? ""
         return M3uClient.parseContent(text)
     }
@@ -233,7 +282,7 @@ final class M3uClient {
         var vodGroups: [String] = []
         var liveIndex = 0
         var vodIndex = 0
-        let videoExts: Set<String> = ["mp4", "mkv", "avi", "mov", "m4v", "webm", "flv", "mpg", "mpeg", "ts"]
+        let videoExts: Set<String> = ["mp4", "mkv", "avi", "mov", "m4v", "webm", "flv", "wmv"]
 
         for raw in text.split(whereSeparator: { $0 == "\n" || $0 == "\r" }) {
             let line = String(raw).trimmingCharacters(in: .whitespacesAndNewlines)
@@ -249,7 +298,7 @@ final class M3uClient {
             } else if !line.hasPrefix("#") {
                 if let p = pending {
                     let gl = p.group.lowercased()
-                    let ext = (line as NSString).pathExtension.lowercased()
+                    let ext = (URL(string: line)?.pathExtension ?? (line as NSString).pathExtension).lowercased()
                     let isSeriesGroup = gl.contains("serie") || gl.contains("série")
                     let isVodGroup = gl.contains("vod") || gl.contains("film") || gl.contains("movie") || gl.contains("cinema") || gl.contains("cinéma") || gl.contains("show")
                     let isVideoFile = videoExts.contains(ext) && !line.lowercased().contains(".m3u8")

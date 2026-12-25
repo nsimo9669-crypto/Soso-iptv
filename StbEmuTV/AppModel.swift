@@ -147,7 +147,10 @@ final class AppModel: ObservableObject {
         if sources.first(where: { $0.id == activeSourceId }) == nil {
             activeSourceId = sources[0].id
         }
-        setupSource()
+        // Au lancement : catalogue en cache uniquement, sans barre de chargement
+        // ni appel au portail. Le portail n'est lu qu'à l'ajout, l'activation
+        // ou la resynchronisation.
+        setupSource(refresh: false)
     }
 
     func saveSources() {
@@ -157,10 +160,10 @@ final class AppModel: ObservableObject {
     }
 
     func activateSource(_ s: Source) {
-        if s.id == activeSourceId && !loading && connected && !channels.isEmpty { return }
+        if s.id == activeSourceId && !loading && connected && (!channels.isEmpty || !vodAll.isEmpty || !seriesAll.isEmpty) { return }
         activeSourceId = s.id
         UserDefaults.standard.set(s.id, forKey: "activeSource")
-        setupSource()
+        setupSource(refresh: true)
     }
 
     func addSource(_ s: Source) {
@@ -168,7 +171,7 @@ final class AppModel: ObservableObject {
         saveSources()
         activeSourceId = s.id
         UserDefaults.standard.set(s.id, forKey: "activeSource")
-        setupSource()
+        setupSource(refresh: true)
     }
 
     func updateSource(_ s: Source) {
@@ -176,7 +179,8 @@ final class AppModel: ObservableObject {
         sources[i] = s
         saveSources()
         if s.id == activeSourceId {
-            setupSource()
+            CatalogCache.remove(sourceId: s.id)
+            setupSource(refresh: true)
         }
     }
 
@@ -186,7 +190,7 @@ final class AppModel: ObservableObject {
         activeSourceId = sources[0].id
         UserDefaults.standard.set(activeSourceId, forKey: "activeSource")
         saveSources()
-        setupSource()
+        setupSource(refresh: false)
     }
 
     func deleteSource(_ id: String) {
@@ -196,14 +200,27 @@ final class AppModel: ObservableObject {
             activeSourceId = sources[0].id
             UserDefaults.standard.set(activeSourceId, forKey: "activeSource")
             saveSources()
-            setupSource()
+            setupSource(refresh: false)
         } else {
             saveSources()
         }
     }
 
-    /// Vide toutes les données de la source précédente puis charge la nouvelle.
-    func setupSource() {
+    /// Resynchronisation demandée : on efface le cache de la source et on
+    /// reconstruit tout le catalogue depuis le portail.
+    func resyncSource() {
+        let src = currentSource
+        if let s = src { CatalogCache.remove(sourceId: s.id) }
+        setupSource(refresh: true)
+    }
+
+    /// Vide les données de la source précédente puis charge la nouvelle.
+    /// - refresh == false (lancement) : on se contente du cache disque, sans
+    ///   barre de chargement ni appel réseau (repli réseau seulement si aucun cache).
+    /// - refresh == true (ajout / activation / resynchronisation) : on affiche
+    ///   le cache s'il existe, puis on recharge tout depuis le portail avec la
+    ///   barre de progression.
+    func setupSource(refresh: Bool = true) {
         loadTask?.cancel()
         let token = UUID()
         loadToken = token
@@ -226,14 +243,15 @@ final class AppModel: ObservableObject {
         searchResults = []
         connected = true
         connectMessage = ""
+        loading = false
+        loadProgress = 0
+        loadStatus = ""
 
         guard let src = currentSource else {
-            loading = false
             return
         }
 
-        switch src.kind {
-        case .demo:
+        if src.kind == .demo {
             loading = false
             loadProgress = 1
             loadStatus = ""
@@ -245,32 +263,56 @@ final class AppModel: ObservableObject {
             channels = AppModel.withNow(DemoData.channels())
             vodAll = DemoData.vodItems
             seriesAll = DemoData.seriesItems
-        case .stalker, .xtream, .m3u:
-            // Le catalogue en cache s'affiche tout de suite, puis on rafraîchit
-            // la source en arrière-plan.
+            return
+        }
+
+        let hasCache = CatalogCache.hasCache(sourceId: src.id)
+        let needNetwork = refresh || !hasCache
+
+        if needNetwork {
             loading = true
             loadProgress = 0.02
             loadStatus = "Chargement du catalogue…"
+        }
+
+        if hasCache {
             CatalogCache.loadAsync(sourceId: src.id) { [weak self] snap in
                 guard let self else { return }
                 guard self.loadToken == token else { return }
                 guard let snap = snap else { return }
-                if self.channels.isEmpty && self.vodAll.isEmpty && self.seriesAll.isEmpty {
+                if self.channels.isEmpty {
                     self.tvGenres = snap.tvGenres
-                    self.vodGenres = snap.vodGenres
-                    self.seriesGenres = snap.seriesGenres
                     self.channels = snap.channels
+                }
+                if self.vodAll.isEmpty {
+                    self.vodGenres = snap.vodGenres
                     self.vodAll = snap.vodAll
+                }
+                if self.seriesAll.isEmpty {
+                    self.seriesGenres = snap.seriesGenres
                     self.seriesAll = snap.seriesAll
-                    self.connected = true
-                    self.connectMessage = src.name
+                }
+                self.connected = true
+                if self.connectMessage.isEmpty { self.connectMessage = src.name }
+                if self.loading {
                     self.loadStatus = "Catalogue en cache — mise à jour en cours…"
                 }
             }
-            switch src.kind {
-            case .stalker: startStalkerLoad(src, token)
-            case .xtream: startXtreamLoad(src, token)
-            default: startM3uLoad(src, token)
+        }
+
+        guard needNetwork else { return }
+
+        switch src.kind {
+        case .stalker:
+            startStalkerLoad(src, token)
+        case .xtream:
+            startXtreamLoad(XtreamClient(source: src), src: src, token: token)
+        default:
+            if let xt = XtreamClient.fromPlaylistURL(src.url) {
+                xtream = xt
+                startXtreamLoad(xt, src: src, token: token)
+            } else {
+                startM3uLoad(src, token)
             }
         }
     }
@@ -361,31 +403,45 @@ final class AppModel: ObservableObject {
                 }
                 await withTaskGroup(of: Piece.self) { group in
                     group.addTask { .live(await c.loadChannels(tvGenres: tvG)) }
-                    group.addTask { .vod(await c.loadCatalog(section: "vod", genres: vodG)) }
-                    group.addTask { .series(await c.loadCatalog(section: "series", genres: serG)) }
+                    group.addTask {
+                        .vod(await c.loadCatalog(section: "vod", genres: vodG, progress: { n in
+                            DispatchQueue.main.async {
+                                guard self.loadToken == token else { return }
+                                self.loadStatus = "VOD — \(n) films chargés…"
+                            }
+                        }))
+                    }
+                    group.addTask {
+                        .series(await c.loadCatalog(section: "series", genres: serG, progress: { n in
+                            DispatchQueue.main.async {
+                                guard self.loadToken == token else { return }
+                                self.loadStatus = "SERIE — \(n) séries chargées…"
+                            }
+                        }))
+                    }
                     for await piece in group {
                         if self.loadToken != token { group.cancelAll(); return }
                         switch piece {
                         case .live(let chs):
                             DispatchQueue.main.async {
                                 guard self.loadToken == token else { return }
-                                self.channels = chs
+                                if !chs.isEmpty || self.channels.isEmpty { self.channels = chs }
                                 self.loadProgress = max(self.loadProgress, 0.38)
-                                self.loadStatus = "LIVE — \(chs.count) chaînes"
+                                self.loadStatus = "LIVE — \(self.channels.count) chaînes"
                             }
                         case .vod(let vods):
                             DispatchQueue.main.async {
                                 guard self.loadToken == token else { return }
-                                self.vodAll = vods
+                                if !vods.isEmpty || self.vodAll.isEmpty { self.vodAll = vods }
                                 self.loadProgress = max(self.loadProgress, 0.70)
-                                self.loadStatus = "VOD — \(vods.count) films"
+                                self.loadStatus = "VOD — \(self.vodAll.count) films"
                             }
                         case .series(let sers):
                             DispatchQueue.main.async {
                                 guard self.loadToken == token else { return }
-                                self.seriesAll = sers
+                                if !sers.isEmpty || self.seriesAll.isEmpty { self.seriesAll = sers }
                                 self.loadProgress = max(self.loadProgress, 0.92)
-                                self.loadStatus = "SERIE — \(sers.count) séries"
+                                self.loadStatus = "SERIE — \(self.seriesAll.count) séries"
                             }
                         }
                     }
@@ -398,9 +454,8 @@ final class AppModel: ObservableObject {
         }
     }
 
-    private func startXtreamLoad(_ src: Source, _ token: UUID) {
-        let c = XtreamClient(source: src)
-        xtream = c
+    private func startXtreamLoad(_ c: XtreamClient, src: Source, token: UUID) {
+        if xtream == nil { xtream = c }
         loadTask = Task { [weak self] in
             guard let self else { return }
             self.applyProgress(token, "Connexion à la source…", 0.06)
@@ -427,23 +482,23 @@ final class AppModel: ObservableObject {
                     case .live(let chs):
                         DispatchQueue.main.async {
                             guard self.loadToken == token else { return }
-                            self.channels = chs
+                            if !chs.isEmpty || self.channels.isEmpty { self.channels = chs }
                             self.loadProgress = max(self.loadProgress, 0.38)
-                            self.loadStatus = "LIVE — \(chs.count) chaînes"
+                            self.loadStatus = "LIVE — \(self.channels.count) chaînes"
                         }
                     case .vod(let vods):
                         DispatchQueue.main.async {
                             guard self.loadToken == token else { return }
-                            self.vodAll = vods
+                            if !vods.isEmpty || self.vodAll.isEmpty { self.vodAll = vods }
                             self.loadProgress = max(self.loadProgress, 0.70)
-                            self.loadStatus = "VOD — \(vods.count) films"
+                            self.loadStatus = "VOD — \(self.vodAll.count) films"
                         }
                     case .series(let sers):
                         DispatchQueue.main.async {
                             guard self.loadToken == token else { return }
-                            self.seriesAll = sers
+                            if !sers.isEmpty || self.seriesAll.isEmpty { self.seriesAll = sers }
                             self.loadProgress = max(self.loadProgress, 0.92)
-                            self.loadStatus = "SERIE — \(sers.count) séries"
+                            self.loadStatus = "SERIE — \(self.seriesAll.count) séries"
                         }
                     }
                 }
@@ -543,6 +598,7 @@ final class AppModel: ObservableObject {
             }
             rows.append(HomeRow(id: "add", title: "+ NOUVELLE SOURCE", isCat: false))
             rows.append(HomeRow(id: "edit", title: "MODIFIER LA SOURCE ACTIVE", isCat: false))
+            rows.append(HomeRow(id: "resync", title: "RESYNCHRONISER LA PLAYLISTE", isCat: false))
             rows.append(HomeRow(id: "delete", title: "SUPPRIMER LA SOURCE ACTIVE", isCat: false))
             return rows
         case "reglages":

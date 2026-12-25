@@ -30,8 +30,6 @@ targets:
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true
         NSLocalNetworkUsageDescription: "StbEmuTV se connecte à votre portail IPTV sur le réseau local."
-        UIAppFonts:
-          - Arlon-SemiBold.ttf
         UILaunchScreen: {}
     settings:
       base:

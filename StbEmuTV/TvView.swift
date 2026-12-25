@@ -14,6 +14,8 @@ struct TvView: View {
     @State private var showSearch = false
     @State private var showCatchup = false
     @State private var previewKey: String = ""
+    @State private var previewTask: Task<Void, Never>? = nil
+    @State private var epgTask: Task<Void, Never>? = nil
 
     @FocusState private var focused: Bool
 
@@ -69,7 +71,7 @@ struct TvView: View {
             } label: {
                 ZStack(alignment: .topLeading) {
                     Color.clear
-                        .frame(width: 1280, height: 720)
+                        .frame(width: 1920, height: 1080)
                         .contentShape(Rectangle())
                     HeaderView(section: "TV", title: headerTitle)
                     toolbar
@@ -77,7 +79,7 @@ struct TvView: View {
                     rightPanel
                     footer
                 }
-                .frame(width: 1280, height: 720, alignment: .topLeading)
+                .frame(width: 1920, height: 1080, alignment: .topLeading)
                 .contentShape(Rectangle())
             }
             .buttonStyle(PlainButtonStyle())
@@ -85,7 +87,7 @@ struct TvView: View {
             .focusEffectDisabled()
             .onMoveCommand { dir in move(dir) }
         }
-        .frame(width: 1280, height: 720, alignment: .topLeading)
+        .frame(width: 1920, height: 1080, alignment: .topLeading)
         .onExitCommand { goBack() }
         .sheet(isPresented: $showSearch, onDismiss: { refocus() }) {
             SearchSheet(section: "tv") { item in
@@ -101,6 +103,8 @@ struct TvView: View {
             refreshSelection()
         }
         .onDisappear {
+            previewTask?.cancel()
+            epgTask?.cancel()
             previewEngine.stop()
             previewKey = ""
         }
@@ -108,10 +112,24 @@ struct TvView: View {
             if sel >= listCount { sel = max(0, listCount - 1) }
             refreshSelection()
         }
+        .onChange(of: app.player?.id) { newValue in
+            if newValue != nil {
+                stopPreview()
+            } else {
+                refreshSelection()
+            }
+        }
     }
 
     private func refocus() {
         DispatchQueue.main.async { focused = true }
+    }
+
+    /// Coupe l'aperçu : plein écran ouvert, un seul décodeur et un seul son.
+    private func stopPreview() {
+        previewTask?.cancel()
+        previewEngine.stop()
+        previewKey = ""
     }
 
     // MARK: aperçu vidéo (libVLC dans le petit écran)
@@ -120,14 +138,20 @@ struct TvView: View {
         let key = ch?.id ?? ""
         if key == previewKey { return }
         previewKey = key
+        previewTask?.cancel()
         previewEngine.stop()
-        guard let c = ch, app.connected else { return }
+        guard let c = ch, app.connected, app.player == nil else { return }
         let wanted = key
         let payload = CatalogItem(id: c.id, name: c.name, cmd: c.cmd)
-        Task {
+        // Petit délai : un défilement rapide des chaînes ne lance qu'une seule
+        // résolution de lien, celle où le curseur s'arrête.
+        previewTask = Task {
+            try? await Task.sleep(nanoseconds: 160_000_000)
+            if Task.isCancelled { return }
             let stream = await app.resolveStream(section: "tv", item: payload)
+            if Task.isCancelled { return }
             DispatchQueue.main.async {
-                guard self.previewKey == wanted else { return }
+                guard self.previewKey == wanted, self.app.player == nil else { return }
                 guard let s = stream else { return }
                 self.previewEngine.open(url: s.url, headers: s.headers, live: true)
             }
@@ -140,12 +164,12 @@ struct TvView: View {
     }
 
     private var toolbar: some View {
-        VStack(spacing: 26) {
+        VStack(spacing: 39) {
             ForEach(Array(tools.enumerated()), id: \.offset) { idx, it in
                 ToolTile(symbol: it.0, label: it.1, focused: area == .tools && toolIdx == idx)
             }
         }
-        .offset(x: 38, y: 92)
+        .offset(x: 57, y: 138)
     }
 
     private var leftColumn: some View {
@@ -166,26 +190,26 @@ struct TvView: View {
         let end = min(total, start + visibleCount)
         let slice: [HomeRow] = start < end ? Array(all[start..<end]) : []
         return ZStack(alignment: .top) {
-            VStack(spacing: 8) {
+            VStack(spacing: 12) {
                 ForEach(Array(slice.enumerated()), id: \.element.id) { off, c in
                     let idx = start + off
                     RowView(title: c.title, showCat: c.isCat, showStar: true,
                             isFav: app.isFavCat("tv", c.id),
                             selected: idx == sel,
-                            width: 332, height: 50, fontSize: 16)
+                            width: 498, height: 75, fontSize: 24)
                 }
                 if total == 0 {
                     Text("Aucune catégorie")
-                        .font(.system(size: 17, weight: .semibold))
+                        .font(.system(size: 25.5, weight: .semibold))
                         .foregroundColor(.white)
-                        .frame(width: 332, height: 54)
+                        .frame(width: 498, height: 81)
                 }
                 Spacer(minLength: 0)
             }
-            .padding(.vertical, 4)
+            .padding(.vertical, 6)
         }
-        .frame(width: 352, height: 520, alignment: .top)
-        .offset(x: 150, y: 94)
+        .frame(width: 528, height: 780, alignment: .top)
+        .offset(x: 225, y: 141)
     }
 
     private var channelsList: some View {
@@ -196,7 +220,7 @@ struct TvView: View {
         let end = min(total, start + visibleCount)
         let slice: [TVChannel] = start < end ? Array(all[start..<end]) : []
         return ZStack(alignment: .top) {
-            VStack(spacing: 8) {
+            VStack(spacing: 12) {
                 if catTitle != "ALL" && catTitle != "FAVORITE" {
                     channelHeaderRow
                 }
@@ -206,58 +230,58 @@ struct TvView: View {
                 }
                 if total == 0 {
                     Text("Aucune chaîne")
-                        .font(.system(size: 17, weight: .semibold))
+                        .font(.system(size: 25.5, weight: .semibold))
                         .foregroundColor(.white)
-                        .frame(width: 352, height: 54)
+                        .frame(width: 528, height: 81)
                 }
                 Spacer(minLength: 0)
             }
-            .padding(.vertical, 4)
+            .padding(.vertical, 6)
         }
-        .frame(width: 352, height: 520, alignment: .top)
-        .offset(x: 150, y: 94)
+        .frame(width: 528, height: 780, alignment: .top)
+        .offset(x: 225, y: 141)
     }
 
     private var channelHeaderRow: some View {
-        HStack(spacing: 8) {
-            Text("🇫🇷").font(.system(size: 19))
+        HStack(spacing: 12) {
+            Text("🇫🇷").font(.system(size: 28.5))
             Text(catTitle)
-                .font(.system(size: 15, weight: .semibold))
+                .font(.system(size: 22.5, weight: .semibold))
                 .foregroundColor(.white)
                 .lineLimit(1)
             Spacer(minLength: 0)
-            Circle().fill(Color.white).frame(width: 8, height: 8)
+            Circle().fill(Color.white).frame(width: 12, height: 12)
         }
-        .padding(.horizontal, 12)
-        .frame(width: 352, height: 54)
-        .background(RoundedRectangle(cornerRadius: 5).fill(Color(hex: 0x092678, alpha: 0.55)))
-        .overlay(RoundedRectangle(cornerRadius: 5).stroke(Color(hex: 0x6EA0FF, alpha: 0.30), lineWidth: 1))
+        .padding(.horizontal, 18)
+        .frame(width: 528, height: 81)
+        .background(RoundedRectangle(cornerRadius: 7.5).fill(Color(hex: 0x092678, alpha: 0.55)))
+        .overlay(RoundedRectangle(cornerRadius: 7.5).stroke(Color(hex: 0x6EA0FF, alpha: 0.30), lineWidth: 1.5))
     }
 
     private func chanRow(_ c: TVChannel, selected isSel: Bool) -> some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 15) {
             ZStack {
                 Color.white
                 Text(c.logoText.isEmpty ? "TV" : c.logoText)
-                    .font(.system(size: 14, weight: .bold))
+                    .font(.system(size: 21, weight: .bold))
                     .foregroundColor(Color(hex: 0x0A2A6B))
                     .lineLimit(1)
                     .minimumScaleFactor(0.6)
-                    .padding(2)
+                    .padding(3)
             }
-            .frame(width: 44, height: 44)
-            .clipShape(RoundedRectangle(cornerRadius: 4))
+            .frame(width: 66, height: 66)
+            .clipShape(RoundedRectangle(cornerRadius: 6))
 
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: 3) {
                 Text(c.name)
-                    .font(.system(size: 16, weight: .semibold))
+                    .font(.system(size: 24, weight: .semibold))
                     .foregroundColor(.white)
                     .lineLimit(1)
                 if let now = c.epgNow {
-                    HStack(spacing: 5) {
-                        Image(systemName: "clock").font(.system(size: 11, weight: .semibold))
+                    HStack(spacing: 7.5) {
+                        Image(systemName: "clock").font(.system(size: 16.5, weight: .semibold))
                         Text(epgClock(now.start) + " " + now.title)
-                            .font(.system(size: 12, weight: .semibold))
+                            .font(.system(size: 18, weight: .semibold))
                             .lineLimit(1)
                     }
                     .foregroundColor(isSel ? Color(hex: 0xF2F7FF) : Color(hex: 0xD7E5FF))
@@ -265,22 +289,22 @@ struct TvView: View {
             }
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, 10)
-        .frame(width: 352, height: 64)
+        .padding(.horizontal, 15)
+        .frame(width: 528, height: 96)
         .background(
-            RoundedRectangle(cornerRadius: 5).fill(
+            RoundedRectangle(cornerRadius: 7.5).fill(
                 LinearGradient(colors: isSel ? [Color(hex: 0x6EA3FF), Color(hex: 0x2A63DC)] : [Color(hex: 0x1E63E8), Color(hex: 0x123EA8)],
                                startPoint: .leading, endPoint: .trailing))
         )
-        .overlay(RoundedRectangle(cornerRadius: 5).stroke(isSel ? Color.white : Color(hex: 0x82B9FF, alpha: 0.22), lineWidth: isSel ? 2 : 1))
+        .overlay(RoundedRectangle(cornerRadius: 7.5).stroke(isSel ? Color.white : Color(hex: 0x82B9FF, alpha: 0.22), lineWidth: isSel ? 2 : 1))
     }
 
     private var footer: some View {
         let count = mode == .channels ? channels.count : app.channelsFor(catId).count
         return Text("\(count) RECORDS.")
-            .font(.system(size: 15, weight: .semibold))
+            .font(.system(size: 22.5, weight: .semibold))
             .foregroundColor(Color(hex: 0xE2ECFF))
-            .offset(x: 150, y: 720 - 76)
+            .offset(x: 225, y: 1080 - 114)
     }
 
     private var panelPrograms: [EPGProgram] {
@@ -301,10 +325,10 @@ struct TvView: View {
                     if !previewEngine.started {
                         if let f = previewEngine.failure {
                             Text(f)
-                                .font(.system(size: 16, weight: .semibold))
+                                .font(.system(size: 24, weight: .semibold))
                                 .foregroundColor(.white)
-                                .padding(12)
-                                .background(RoundedRectangle(cornerRadius: 8).fill(Color.black.opacity(0.55)))
+                                .padding(18)
+                                .background(RoundedRectangle(cornerRadius: 12).fill(Color.black.opacity(0.55)))
                         } else {
                             ProgressView()
                         }
@@ -313,38 +337,44 @@ struct TvView: View {
                     Image(uiImage: ui).resizable().scaledToFill()
                 }
             }
-            .frame(width: 706, height: 398)
+            .frame(width: 1059, height: 597)
             .clipped()
-            .clipShape(RoundedRectangle(cornerRadius: 4))
+            .clipShape(RoundedRectangle(cornerRadius: 6))
 
             if let c = ch {
                 Text(c.name)
-                    .font(.system(size: 30, weight: .semibold))
+                    .font(.system(size: 45, weight: .semibold))
                     .foregroundColor(.white)
                     .lineLimit(1)
-                    .padding(.top, 14)
-                VStack(alignment: .leading, spacing: 4) {
+                    .padding(.top, 21)
+                VStack(alignment: .leading, spacing: 6) {
                     ForEach(Array(programs.enumerated()), id: \.offset) { _, p in
                         EpgRow(program: p, live: p.start <= now && now < p.stop)
                     }
                     if programs.isEmpty {
                         Text("Aucun programme disponible")
-                            .font(.system(size: 17, weight: .semibold))
+                            .font(.system(size: 25.5, weight: .semibold))
                             .foregroundColor(.white)
                     }
                 }
-                .padding(.top, 12)
+                .padding(.top, 18)
             }
             Spacer(minLength: 0)
         }
-        .frame(width: 706, alignment: .leading)
-        .offset(x: 536, y: 64)
+        .frame(width: 1059, alignment: .leading)
+        .offset(x: 804, y: 96)
     }
 
     // MARK: actions
 
     private func loadPanelEpg() {
-        if let ch = panelChannel { app.loadEpgIfNeeded(ch) }
+        guard let ch = panelChannel else { return }
+        epgTask?.cancel()
+        epgTask = Task {
+            try? await Task.sleep(nanoseconds: 400_000_000)
+            if Task.isCancelled { return }
+            app.loadEpgIfNeeded(ch)
+        }
     }
 
     private func openChannels(_ id: String, _ title: String) {
@@ -432,6 +462,7 @@ struct TvView: View {
         } else {
             let list = channels
             if sel >= 0, sel < list.count {
+                stopPreview()
                 app.playChannel(list, index: sel)
             }
         }
@@ -466,27 +497,27 @@ struct CatchupSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 21) {
             Text("CATCHUP — " + (channel?.name ?? ""))
-                .font(.system(size: 24, weight: .semibold))
+                .font(.system(size: 36, weight: .semibold))
                 .foregroundColor(.white)
             ScrollView(.vertical) {
-                VStack(spacing: 8) {
+                VStack(spacing: 12) {
                     ForEach(Array(programs.enumerated()), id: \.offset) { _, p in
                         Button {
                             dismiss()
                         } label: {
-                            RowView(title: epgClock(p.start) + "  " + p.title, showCat: false, showStar: false, width: 600, height: 50, fontSize: 16)
+                            RowView(title: epgClock(p.start) + "  " + p.title, showCat: false, showStar: false, width: 900, height: 75, fontSize: 24)
                         }
                         .buttonStyle(PlainButtonStyle())
                     }
                 }
             }
             Text("Échap pour fermer")
-                .font(.system(size: 13, weight: .semibold))
+                .font(.system(size: 19.5, weight: .semibold))
                 .foregroundColor(Color(hex: 0xB9CDF5))
         }
-        .padding(40)
+        .padding(60)
         .background(Color(hex: 0x08206E).ignoresSafeArea())
         .onExitCommand { dismiss() }
     }

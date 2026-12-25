@@ -39,7 +39,7 @@ struct GridView: View {
             } label: {
                 ZStack(alignment: .topLeading) {
                     Color.clear
-                        .frame(width: 1280, height: 720)
+                        .frame(width: 1920, height: 1080)
                         .contentShape(Rectangle())
                     detailBackground
                     HeaderView(section: section == "vod" ? "VOD" : "SERIES", title: headerTitle)
@@ -48,7 +48,7 @@ struct GridView: View {
                     counter
                     detailPanel
                 }
-                .frame(width: 1280, height: 720, alignment: .topLeading)
+                .frame(width: 1920, height: 1080, alignment: .topLeading)
                 .contentShape(Rectangle())
             }
             .buttonStyle(PlainButtonStyle())
@@ -56,7 +56,7 @@ struct GridView: View {
             .focusEffectDisabled()
             .onMoveCommand { dir in move(dir) }
         }
-        .frame(width: 1280, height: 720, alignment: .topLeading)
+        .frame(width: 1920, height: 1080, alignment: .topLeading)
         .onExitCommand { app.back() }
         .sheet(isPresented: $showSearch, onDismiss: { refocus() }) {
             SearchSheet(section: section) { item in
@@ -106,25 +106,25 @@ struct GridView: View {
         let c = paletteColors(d?.name ?? "StbEmuTV")
         return LinearGradient(colors: [c[0].opacity(0.0), c[1].opacity(0.82), c[2].opacity(0.9)],
                               startPoint: .leading, endPoint: .trailing)
-            .frame(width: 800, height: 720)
-            .offset(x: 480, y: 0)
+            .frame(width: 1200, height: 1080)
+            .offset(x: 720, y: 0)
     }
 
     private var toolbar: some View {
-        VStack(spacing: 26) {
+        VStack(spacing: 39) {
             ForEach(Array(tools.enumerated()), id: \.offset) { idx, it in
                 ToolTile(symbol: it.0, label: it.1, focused: area == .tools && toolIdx == idx)
             }
         }
-        .offset(x: 38, y: 92)
+        .offset(x: 57, y: 138)
     }
 
     private var counter: some View {
         let total = app.gridTotal > 0 ? app.gridTotal : items.count
         return Text("\(items.isEmpty ? 0 : sel + 1) / \(total)")
-            .font(.system(size: 15, weight: .semibold))
+            .font(.system(size: 22.5, weight: .semibold))
             .foregroundColor(Color(hex: 0xDBE8FF))
-            .offset(x: 150, y: 720 - 50)
+            .offset(x: 225, y: 1080 - 75)
     }
 
     @ViewBuilder private var content: some View {
@@ -145,10 +145,10 @@ struct GridView: View {
         let startIdx = startRow * cols
         let endIdx = min(total, endRow * cols)
         let slice: [CatalogItem] = startIdx < endIdx ? Array(all[startIdx..<endIdx]) : []
-        let gridCols = Array(repeating: GridItem(.fixed(132), spacing: 15, alignment: .top), count: cols)
+        let gridCols = Array(repeating: GridItem(.fixed(198), spacing: 22.5, alignment: .top), count: cols)
         return ZStack(alignment: .topLeading) {
             if total > 0 {
-                LazyVGrid(columns: gridCols, spacing: 18) {
+                LazyVGrid(columns: gridCols, spacing: 27) {
                     ForEach(Array(slice.enumerated()), id: \.element.id) { off, it in
                         let idx = startIdx + off
                         PosterView(item: it,
@@ -158,13 +158,13 @@ struct GridView: View {
                 }
             } else {
                 Text("Aucun élément")
-                    .font(.system(size: 17, weight: .semibold))
+                    .font(.system(size: 25.5, weight: .semibold))
                     .foregroundColor(.white)
-                    .frame(width: 574, height: 80, alignment: .leading)
+                    .frame(width: 861, height: 120, alignment: .leading)
             }
         }
-        .frame(width: 574, height: 570, alignment: .topLeading)
-        .offset(x: 150, y: 100)
+        .frame(width: 861, height: 855, alignment: .topLeading)
+        .offset(x: 225, y: 150)
     }
 
     private var listContent: some View {
@@ -175,44 +175,44 @@ struct GridView: View {
         let end = min(total, start + visibleCount)
         let slice: [CatalogItem] = start < end ? Array(all[start..<end]) : []
         return ZStack(alignment: .topLeading) {
-            VStack(spacing: 10) {
+            VStack(spacing: 15) {
                 ForEach(Array(slice.enumerated()), id: \.element.id) { off, it in
                     let idx = start + off
                     listRow(it, selected: idx == sel)
                 }
                 if total == 0 {
                     Text("Aucun élément")
-                        .font(.system(size: 17, weight: .semibold))
+                        .font(.system(size: 25.5, weight: .semibold))
                         .foregroundColor(.white)
-                        .frame(width: 574, height: 80, alignment: .leading)
+                        .frame(width: 861, height: 120, alignment: .leading)
                 }
             }
         }
-        .frame(width: 574, height: 570, alignment: .topLeading)
-        .offset(x: 150, y: 100)
+        .frame(width: 861, height: 855, alignment: .topLeading)
+        .offset(x: 225, y: 150)
     }
 
     private func listRow(_ it: CatalogItem, selected isSel: Bool) -> some View {
         let fav = app.isFav(section, it.id)
-        return HStack(spacing: 14) {
-            PosterView(item: it, selected: false, favorite: false, showBadge: false, width: 36, height: 52, corner: 3)
+        return HStack(spacing: 21) {
+            PosterView(item: it, selected: false, favorite: false, showBadge: false, width: 54, height: 78, corner: 4.5)
             Text(it.name)
-                .font(.system(size: 17, weight: .semibold))
+                .font(.system(size: 25.5, weight: .semibold))
                 .foregroundColor(isSel ? Theme.selText : .white)
                 .lineLimit(1)
             Spacer(minLength: 0)
             Text(subtitle(it))
-                .font(.system(size: 14, weight: .semibold))
+                .font(.system(size: 21, weight: .semibold))
                 .foregroundColor(isSel ? Theme.selText.opacity(0.75) : Color.white.opacity(0.75))
                 .lineLimit(1)
             Image(systemName: fav ? "star.fill" : "star")
-                .font(.system(size: 16, weight: .medium))
+                .font(.system(size: 24, weight: .medium))
                 .foregroundColor(fav ? Theme.gold : (isSel ? Theme.selText : .white))
         }
-        .padding(.horizontal, 12)
-        .frame(width: 574, height: 70)
+        .padding(.horizontal, 18)
+        .frame(width: 861, height: 105)
         .background(
-            RoundedRectangle(cornerRadius: 6).fill(
+            RoundedRectangle(cornerRadius: 9).fill(
                 LinearGradient(colors: isSel ? [Color.white, Color(hex: 0xEEF4FF)] : [Color(hex: 0x236EF0, alpha: 0.78), Color(hex: 0x1036A0, alpha: 0.78)],
                                startPoint: .leading, endPoint: .trailing))
         )
@@ -227,19 +227,19 @@ struct GridView: View {
 
     private var detailPanel: some View {
         let d = app.detail ?? items.first
-        return VStack(alignment: .leading, spacing: 10) {
+        return VStack(alignment: .leading, spacing: 15) {
             if let d = d {
                 Text(d.name + (d.year != nil ? " (\(String(d.year ?? 0)))" : ""))
-                    .font(.system(size: 40, weight: .semibold))
+                    .font(.system(size: 60, weight: .semibold))
                     .foregroundColor(.white)
                     .lineLimit(2)
-                    .padding(.bottom, 6)
+                    .padding(.bottom, 9)
                 let metaParts = [d.age, d.genres.prefix(3).joined(separator: ", ")].filter { !$0.isEmpty }
                 if !metaParts.isEmpty {
                     Text(metaParts.joined(separator: " · "))
-                        .font(.system(size: 16, weight: .semibold))
+                        .font(.system(size: 24, weight: .semibold))
                         .foregroundColor(Color(hex: 0xE6EEFF))
-                        .padding(.bottom, 4)
+                        .padding(.bottom, 6)
                 }
                 if !d.director.isEmpty {
                     line("Director: ", d.director)
@@ -252,23 +252,23 @@ struct GridView: View {
                 }
                 if let r = d.rating, !r.isEmpty {
                     Text("★ " + r)
-                        .font(.system(size: 12, weight: .semibold))
+                        .font(.system(size: 18, weight: .semibold))
                         .foregroundColor(.white)
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 4)
-                        .background(RoundedRectangle(cornerRadius: 3).fill(Color.white.opacity(0.14)))
-                        .padding(.top, 6)
+                        .padding(.horizontal, 13.5)
+                        .padding(.vertical, 6)
+                        .background(RoundedRectangle(cornerRadius: 4.5).fill(Color.white.opacity(0.14)))
+                        .padding(.top, 9)
                 }
             }
             Spacer(minLength: 0)
         }
-        .frame(width: 505, alignment: .leading)
-        .offset(x: 735, y: 66)
+        .frame(width: 757.5, alignment: .leading)
+        .offset(x: 1102.5, y: 99)
     }
 
     private func line(_ key: String, _ value: String) -> some View {
         (Text(key).foregroundColor(Color(hex: 0xB9CDF5)) + Text(value).foregroundColor(.white))
-            .font(.system(size: 16, weight: .semibold))
+            .font(.system(size: 24, weight: .semibold))
             .fixedSize(horizontal: false, vertical: true)
     }
 

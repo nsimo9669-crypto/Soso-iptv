@@ -7,21 +7,21 @@ struct InfoView: View {
     var body: some View {
         ZStack(alignment: .topLeading) {
             HeaderView(section: "INFO", title: "")
-            VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 15) {
                 Text(heading)
-                    .font(.system(size: 34, weight: .semibold))
+                    .font(.system(size: 51, weight: .semibold))
                     .foregroundColor(.white)
-                    .padding(.bottom, 6)
+                    .padding(.bottom, 9)
                 ForEach(Array(lines.enumerated()), id: \.offset) { _, l in
                     Text(l)
-                        .font(.system(size: 17, weight: .semibold))
+                        .font(.system(size: 25.5, weight: .semibold))
                         .foregroundColor(Color(hex: 0xE6EEFF))
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 0)
             }
-            .frame(width: 760, alignment: .leading)
-            .offset(x: 150, y: 110)
+            .frame(width: 1140, alignment: .leading)
+            .offset(x: 225, y: 165)
         }
         .onExitCommand { app.back() }
     }

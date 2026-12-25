@@ -12,78 +12,61 @@ struct PlayerView: View {
     @State private var errorMsg: String = ""
     @State private var osdTitle: String = ""
     @State private var osdSub: String = ""
-    @State private var osdHint: String = ""
     @State private var showOsd: Bool = true
+    @State private var osdTask: Task<Void, Never>? = nil
     @State private var requestId = UUID()
     @FocusState private var focused: Bool
 
     var body: some View {
-        ZStack {
-            Color.black.ignoresSafeArea()
+        GeometryReader { geo in
+            ZStack {
+                Color.black
+                VLCSurface(engine: engine)
+                    .frame(width: geo.size.width, height: geo.size.height)
 
-            VLCSurface(engine: engine)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .ignoresSafeArea()
-
-            // Bouton plein écran : reçoit OK et toutes les flèches de la télécommande
-            Button {
-                engine.toggle()
-            } label: {
-                Color.clear
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(PlainButtonStyle())
-            .focused($focused)
-            .focusEffectDisabled()
-            .onMoveCommand { dir in handle(dir) }
-            .onPlayPauseCommand { engine.toggle() }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-
-            if loading && errorMsg.isEmpty {
-                VStack(spacing: 14) {
-                    ProgressView()
-                    Text(channels.isEmpty ? "Chargement…" : "Chargement de la chaîne…")
-                        .font(.system(size: 20, weight: .semibold))
-                        .foregroundColor(.white)
+                // Bouton plein écran : reçoit OK et toutes les flèches
+                Button {
+                    toggleMenu()
+                } label: {
+                    Color.clear
+                        .contentShape(Rectangle())
                 }
-                .padding(26)
-                .background(RoundedRectangle(cornerRadius: 10).fill(Color.black.opacity(0.6)))
-            }
+                .buttonStyle(PlainButtonStyle())
+                .focused($focused)
+                .focusEffectDisabled()
+                .onMoveCommand { dir in handle(dir) }
+                .onPlayPauseCommand { engine.toggle() }
+                .frame(width: geo.size.width, height: geo.size.height)
 
-            if !errorMsg.isEmpty {
-                VStack(spacing: 8) {
-                    Text(errorMsg)
-                        .font(.system(size: 22, weight: .semibold))
-                        .foregroundColor(.white)
-                        .multilineTextAlignment(.center)
-                    Text("Échap pour quitter")
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundColor(Color(hex: 0xB9CDF5))
-                }
-                .padding(26)
-                .background(RoundedRectangle(cornerRadius: 10).fill(Color.black.opacity(0.7)))
-                .padding(.horizontal, 120)
-            }
-
-            if showOsd && errorMsg.isEmpty {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(osdTitle)
-                        .font(.system(size: 28, weight: .semibold))
-                        .foregroundColor(.white)
-                    if !osdSub.isEmpty {
-                        Text(osdSub)
-                            .font(.system(size: 16, weight: .semibold))
-                            .foregroundColor(Color(hex: 0xD7E5FF))
+                if loading && errorMsg.isEmpty {
+                    VStack(spacing: 16) {
+                        ProgressView()
+                        Text(channels.isEmpty ? "Chargement…" : "Chargement de la chaîne…")
+                            .font(.system(size: 28, weight: .semibold))
+                            .foregroundColor(.white)
                     }
-                    Text(osdHint)
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundColor(Color(hex: 0xB9CDF5))
+                    .padding(34)
+                    .background(RoundedRectangle(cornerRadius: 14).fill(Color.black.opacity(0.62)))
                 }
-                .padding(16)
-                .background(RoundedRectangle(cornerRadius: 8).fill(Color.black.opacity(0.55)))
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                .padding(30)
-                .allowsHitTesting(false)
+
+                if !errorMsg.isEmpty {
+                    VStack(spacing: 10) {
+                        Text(errorMsg)
+                            .font(.system(size: 32, weight: .semibold))
+                            .foregroundColor(.white)
+                            .multilineTextAlignment(.center)
+                        Text("Échap pour quitter")
+                            .font(.system(size: 20, weight: .semibold))
+                            .foregroundColor(Color(hex: 0xB9CDF5))
+                    }
+                    .padding(34)
+                    .background(RoundedRectangle(cornerRadius: 14).fill(Color.black.opacity(0.72)))
+                    .padding(.horizontal, 140)
+                }
+
+                if showOsd && errorMsg.isEmpty {
+                    menuOverlay
+                }
             }
         }
         .ignoresSafeArea()
@@ -93,6 +76,7 @@ struct PlayerView: View {
             start()
         }
         .onDisappear {
+            osdTask?.cancel()
             engine.stop()
             engine.detachDrawable()
         }
@@ -111,13 +95,118 @@ struct PlayerView: View {
         }
     }
 
+    // MARK: Petit menu (s'affiche avec OK, disparaît tout seul)
+
+    private var currentChannel: TVChannel? {
+        guard !channels.isEmpty, idx >= 0, idx < channels.count else { return nil }
+        let id = channels[idx].id
+        return app.channels.first { $0.id == id }
+    }
+
+    private var menuPrograms: [EPGProgram] {
+        guard let ch = currentChannel else { return [] }
+        let now = Date().timeIntervalSince1970
+        return Array(app.epgFor(ch).filter { $0.stop > now }.prefix(4))
+    }
+
+    private var menuHint: String {
+        if channels.count > 1 {
+            return "◀ ▶ Changer de chaîne · OK Fermer le menu · Échap Quitter"
+        }
+        if item.isLive {
+            return "OK Fermer le menu · Échap Quitter"
+        }
+        return "◀ ▶ Avance / Recul 10 s · OK Fermer le menu · Échap Quitter"
+    }
+
+    private var menuOverlay: some View {
+        let now = Date().timeIntervalSince1970
+        let programs = menuPrograms
+        return VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 14) {
+                Text("🇫🇷").font(.system(size: 30))
+                Text(osdTitle)
+                    .font(.system(size: 40, weight: .semibold))
+                    .foregroundColor(.white)
+                    .lineLimit(1)
+            }
+            if !osdSub.isEmpty {
+                Text(osdSub)
+                    .font(.system(size: 22, weight: .semibold))
+                    .foregroundColor(Color(hex: 0xD7E5FF))
+                    .lineLimit(2)
+            }
+            if !programs.isEmpty {
+                Divider().overlay(Color.white.opacity(0.25))
+                VStack(alignment: .leading, spacing: 8) {
+                    ForEach(Array(programs.enumerated()), id: \.offset) { _, p in
+                        let live = p.start <= now && now < p.stop
+                        HStack(spacing: 12) {
+                            Text(epgClock(p.start))
+                                .font(.system(size: 21, weight: .semibold))
+                                .foregroundColor(live ? Color(hex: 0x7CE0FF) : Color(hex: 0xB9CDF5))
+                                .frame(width: 78, alignment: .leading)
+                            Text(p.title)
+                                .font(.system(size: 23, weight: live ? .bold : .semibold))
+                                .foregroundColor(.white)
+                                .lineLimit(1)
+                        }
+                    }
+                }
+            } else if item.isLive {
+                Text("Programme en cours…")
+                    .font(.system(size: 21, weight: .semibold))
+                    .foregroundColor(Color(hex: 0xB9CDF5))
+            }
+            Divider().overlay(Color.white.opacity(0.25))
+            Text(menuHint)
+                .font(.system(size: 18, weight: .semibold))
+                .foregroundColor(Color(hex: 0xB9CDF5))
+        }
+        .padding(28)
+        .frame(width: 860, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 14).fill(Color.black.opacity(0.72)))
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+        .padding(46)
+        .allowsHitTesting(false)
+    }
+
+    private func showOsdTemporarily(seconds: Double = 5) {
+        osdTask?.cancel()
+        showOsd = true
+        let token = UUID()
+        osdTaskToken = token
+        osdTask = Task {
+            try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+            if Task.isCancelled { return }
+            await MainActor.run {
+                if self.osdTaskToken == token {
+                    self.showOsd = false
+                }
+            }
+        }
+    }
+
+    @State private var osdTaskToken = UUID()
+
+    private func toggleMenu() {
+        if showOsd {
+            osdTask?.cancel()
+            showOsd = false
+        } else {
+            if let ch = currentChannel { app.loadEpgIfNeeded(ch) }
+            showOsdTemporarily(seconds: 8)
+        }
+    }
+
+    // MARK: Démarrage et zapping
+
     private func start() {
         channels = item.channels
         idx = item.startIndex
         osdTitle = item.title
         osdSub = item.subtitle
         if channels.isEmpty {
-            osdHint = item.isLive ? "Échap Quitter" : "◀ ▶ Avance / Recul · OK Pause · Échap Quitter"
             loading = true
             errorMsg = ""
             if let direct = item.directURL {
@@ -146,9 +235,9 @@ struct PlayerView: View {
                 errorMsg = "Lecture impossible pour cette source."
             }
         } else {
-            osdHint = "◀ ▶ Changer de chaîne · OK Pause · Échap Quitter"
             loadCurrent()
         }
+        showOsdTemporarily(seconds: 5)
     }
 
     private func loadCurrent() {
@@ -156,7 +245,6 @@ struct PlayerView: View {
         let ch = channels[idx]
         osdTitle = ch.title
         osdSub = ch.subtitle
-        osdHint = "◀ ▶ Changer de chaîne · OK Pause · Échap Quitter"
         loading = true
         errorMsg = ""
         engine.stop()
@@ -178,6 +266,7 @@ struct PlayerView: View {
                 self.armTimeout(req)
             }
         }
+        if let tv = currentChannel { app.loadEpgIfNeeded(tv) }
     }
 
     private func armTimeout(_ req: UUID) {
@@ -195,6 +284,7 @@ struct PlayerView: View {
         guard channels.count > 1 else { return }
         idx = (idx + dir + channels.count) % channels.count
         loadCurrent()
+        showOsdTemporarily(seconds: 4)
     }
 
     private func handle(_ dir: MoveCommandDirection) {
@@ -221,6 +311,7 @@ struct PlayerView: View {
     }
 
     private func quit() {
+        osdTask?.cancel()
         engine.stop()
         engine.detachDrawable()
         app.player = nil

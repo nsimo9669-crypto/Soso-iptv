@@ -43,6 +43,16 @@ enum CatalogCache {
         return try? JSONDecoder().decode(CatalogSnapshot.self, from: data)
     }
 
+    static func hasCache(sourceId: String) -> Bool {
+        guard let url = file(for: sourceId) else { return false }
+        return FileManager.default.fileExists(atPath: url.path)
+    }
+
+    static func remove(sourceId: String) {
+        guard let url = file(for: sourceId) else { return }
+        try? FileManager.default.removeItem(at: url)
+    }
+
     static func loadAsync(sourceId: String, completion: @escaping (CatalogSnapshot?) -> Void) {
         guard let url = file(for: sourceId) else { completion(nil); return }
         DispatchQueue.global(qos: .userInitiated).async {
