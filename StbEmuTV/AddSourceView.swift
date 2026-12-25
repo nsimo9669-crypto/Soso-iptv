@@ -46,7 +46,7 @@ struct SourceFormView: View {
                     } label: {
                         actionLabel("ENREGISTRER", bg: .white, fg: Color(hex: 0x0A2A6B))
                     }
-                    .buttonStyle(PlainButtonStyle())
+                    .buttonStyle(BoutonSansEffet())
 
                     if !isNew {
                         Button {
@@ -54,7 +54,7 @@ struct SourceFormView: View {
                         } label: {
                             actionLabel("SUPPRIMER", bg: Color(hex: 0xB81F1F), fg: .white)
                         }
-                        .buttonStyle(PlainButtonStyle())
+                        .buttonStyle(BoutonSansEffet())
                     }
 
                     Button {
@@ -62,7 +62,7 @@ struct SourceFormView: View {
                     } label: {
                         actionLabel("ANNULER", bg: Color(hex: 0x1A54D6, alpha: 0.7), fg: .white)
                     }
-                    .buttonStyle(PlainButtonStyle())
+                    .buttonStyle(BoutonSansEffet())
                 }
                 .padding(.top, 12)
 
@@ -149,7 +149,7 @@ struct SourceFormView: View {
                 .background(RoundedRectangle(cornerRadius: 9).fill(kind == k ? Color.white : Color(hex: 0x1A54D6, alpha: 0.7)))
                 .overlay(RoundedRectangle(cornerRadius: 9).stroke(Color(hex: 0x78AAFF, alpha: 0.35), lineWidth: 1.5))
         }
-        .buttonStyle(PlainButtonStyle())
+        .buttonStyle(BoutonSansEffet())
     }
 
     private func actionLabel(_ text: String, bg: Color, fg: Color) -> some View {

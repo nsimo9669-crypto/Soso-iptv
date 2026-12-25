@@ -23,17 +23,22 @@ final class VLCEngine: NSObject, ObservableObject, VLCMediaPlayerDelegate {
     let player = VLCMediaPlayer()
     private var ticker: Timer?
     private var watchdog: Timer?
+    private var audioReady = false
 
     override init() {
         super.init()
         player.delegate = self
     }
 
+    /// Active la session une fois : tvOS coupe le son sans elle, mais rappeler
+    /// setActive(true) à chaque chaîne provoquait des coupures de son.
     private func activateAudioSession() {
+        guard !audioReady else { return }
         do {
             let session = AVAudioSession.sharedInstance()
             try session.setCategory(.playback, mode: .moviePlayback, options: [])
             try session.setActive(true)
+            audioReady = true
         } catch {}
     }
 
@@ -79,8 +84,9 @@ final class VLCEngine: NSObject, ObservableObject, VLCMediaPlayerDelegate {
 
     func stop() {
         watchdog?.invalidate(); watchdog = nil
+        // Comme Haizer : on arrête sans vider media (le remettre à nil coupait
+        // le son de la chaîne suivante et pouvait laisser la surface noire).
         player.stop()
-        player.media = nil
         started = false
         isPlaying = false
         isBuffering = false

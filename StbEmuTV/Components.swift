@@ -2,6 +2,15 @@ import SwiftUI
 
 // MARK: - Fond
 
+/// Style de bouton sans aucun fond ni effet : sur tvOS, PlainButtonStyle
+/// dessine un fond clair plein cadre derrière le label (le « fond blanc
+/// parasite » qui masquait l'image de fond et la vidéo plein écran).
+struct BoutonSansEffet: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+    }
+}
+
 struct BgView: View {
     var body: some View {
         GeometryReader { g in
@@ -151,7 +160,7 @@ struct ToolButton: View {
             )
             .overlay(RoundedRectangle(cornerRadius: 10.5).stroke(Color(hex: 0x78AAFF, alpha: 0.25), lineWidth: 1.5))
         }
-        .buttonStyle(PlainButtonStyle())
+        .buttonStyle(BoutonSansEffet())
     }
 }
 

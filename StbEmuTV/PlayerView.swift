@@ -31,7 +31,7 @@ struct PlayerView: View {
                     Color.clear
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(PlainButtonStyle())
+                .buttonStyle(BoutonSansEffet())
                 .focused($focused)
                 .focusEffectDisabled()
                 .onMoveCommand { dir in handle(dir) }

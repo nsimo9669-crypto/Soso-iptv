@@ -52,7 +52,7 @@ struct GridView: View {
                 .frame(width: 1920, height: 1080, alignment: .topLeading)
                 .contentShape(Rectangle())
             }
-            .buttonStyle(PlainButtonStyle())
+            .buttonStyle(BoutonSansEffet())
             .focused($focused)
             .focusEffectDisabled()
             .onMoveCommand { dir in move(dir) }

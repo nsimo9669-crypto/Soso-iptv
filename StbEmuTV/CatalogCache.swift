@@ -24,42 +24,56 @@ enum CatalogCache {
         return dir
     }
 
+    private static let writeQueue = DispatchQueue(label: "catalog.cache.write", qos: .utility)
+
     private static func file(for sourceId: String) -> URL? {
+        let safe = sourceId.replacingOccurrences(of: "/", with: "_")
+        return folder()?.appendingPathComponent("catalog-\(safe).plist")
+    }
+
+    private static func legacyFile(for sourceId: String) -> URL? {
         let safe = sourceId.replacingOccurrences(of: "/", with: "_")
         return folder()?.appendingPathComponent("catalog-\(safe).json")
     }
 
+    /// Plist binaire : bien plus rapide à décoder que du JSON sur Apple TV.
     static func save(sourceId: String, snapshot: CatalogSnapshot) {
         guard let url = file(for: sourceId) else { return }
-        DispatchQueue.global(qos: .utility).async {
-            if let data = try? JSONEncoder().encode(snapshot) {
+        writeQueue.async {
+            let encoder = PropertyListEncoder()
+            encoder.outputFormat = .binary
+            if let data = try? encoder.encode(snapshot) {
                 try? data.write(to: url, options: .atomic)
             }
         }
     }
 
     static func load(sourceId: String) -> CatalogSnapshot? {
-        guard let url = file(for: sourceId), let data = try? Data(contentsOf: url) else { return nil }
-        return try? JSONDecoder().decode(CatalogSnapshot.self, from: data)
+        if let url = file(for: sourceId), let data = try? Data(contentsOf: url),
+           let snap = try? PropertyListDecoder().decode(CatalogSnapshot.self, from: data) {
+            return snap
+        }
+        if let url = legacyFile(for: sourceId), let data = try? Data(contentsOf: url) {
+            return try? JSONDecoder().decode(CatalogSnapshot.self, from: data)
+        }
+        return nil
     }
 
     static func hasCache(sourceId: String) -> Bool {
-        guard let url = file(for: sourceId) else { return false }
-        return FileManager.default.fileExists(atPath: url.path)
+        var exists = false
+        if let url = file(for: sourceId) { exists = FileManager.default.fileExists(atPath: url.path) }
+        if !exists, let url = legacyFile(for: sourceId) { exists = FileManager.default.fileExists(atPath: url.path) }
+        return exists
     }
 
     static func remove(sourceId: String) {
-        guard let url = file(for: sourceId) else { return }
-        try? FileManager.default.removeItem(at: url)
+        if let url = file(for: sourceId) { try? FileManager.default.removeItem(at: url) }
+        if let url = legacyFile(for: sourceId) { try? FileManager.default.removeItem(at: url) }
     }
 
     static func loadAsync(sourceId: String, completion: @escaping (CatalogSnapshot?) -> Void) {
-        guard let url = file(for: sourceId) else { completion(nil); return }
         DispatchQueue.global(qos: .userInitiated).async {
-            var snap: CatalogSnapshot? = nil
-            if let data = try? Data(contentsOf: url) {
-                snap = try? JSONDecoder().decode(CatalogSnapshot.self, from: data)
-            }
+            let snap = load(sourceId: sourceId)
             DispatchQueue.main.async { completion(snap) }
         }
     }

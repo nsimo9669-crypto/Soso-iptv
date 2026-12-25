@@ -34,7 +34,7 @@ struct SearchSheet: View {
                             RowView(title: it.name, showCat: false, showStar: false,
                                     selected: false, width: 930, height: 75, fontSize: 24)
                         }
-                        .buttonStyle(PlainButtonStyle())
+                        .buttonStyle(BoutonSansEffet())
                     }
                     if app.searchResults.isEmpty && !query.isEmpty {
                         Text("Aucun résultat")

@@ -66,6 +66,7 @@ final class AppModel: ObservableObject {
     private var epgCache: [String: [EPGProgram]] = [:]
     private var loadToken = UUID()
     private var loadTask: Task<Void, Never>?
+    private var silentRefresh = false
 
     static let sections = ["live", "vod", "series", "sources", "reglages"]
 
@@ -267,12 +268,19 @@ final class AppModel: ObservableObject {
         }
 
         let hasCache = CatalogCache.hasCache(sourceId: src.id)
-        let needNetwork = refresh || !hasCache
+        // Au lancement avec un cache déjà là : rien de visible, mise à jour
+        // silencieuse en arrière-plan. Barre de chargement seulement à
+        // l'ajout, l'activation ou la resynchronisation.
+        silentRefresh = !refresh && hasCache
 
-        if needNetwork {
+        if silentRefresh {
+            loading = false
+            loadProgress = 1
+            loadStatus = ""
+        } else {
             loading = true
             loadProgress = 0.02
-            loadStatus = "Chargement du catalogue…"
+            loadStatus = hasCache ? "Catalogue en cache — mise à jour…" : "Chargement du catalogue…"
         }
 
         if hasCache {
@@ -294,7 +302,7 @@ final class AppModel: ObservableObject {
                 }
                 self.connected = true
                 if self.connectMessage.isEmpty { self.connectMessage = src.name }
-                if self.loading {
+                if self.loading && !self.silentRefresh {
                     self.loadStatus = "Catalogue en cache — mise à jour en cours…"
                 }
             }
@@ -316,8 +324,8 @@ final class AppModel: ObservableObject {
             }
         }
 
-        guard needNetwork else { return }
-
+        // Rafraîchissement réseau systématique : visible (barre) seulement lors
+        // d'une activation/resynchronisation, sinon silencieux en arrière-plan.
         switch src.kind {
         case .stalker:
             startStalkerLoad(src, token)
@@ -332,9 +340,23 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// Enregistre tout de suite ce qui est déjà chargé (même partiellement) :
+    /// si l'app est relancée en plein import, elle repart de cette base.
+    private func persistCache(_ src: Source) {
+        CatalogCache.save(sourceId: src.id, snapshot: CatalogSnapshot(
+            savedAt: Date().timeIntervalSince1970,
+            tvGenres: tvGenres,
+            vodGenres: vodGenres,
+            seriesGenres: seriesGenres,
+            channels: channels,
+            vodAll: vodAll,
+            seriesAll: seriesAll))
+    }
+
     private func applyProgress(_ token: UUID, _ status: String, _ progress: Double) {
         DispatchQueue.main.async {
             guard self.loadToken == token else { return }
+            guard !self.silentRefresh else { return }
             self.loadStatus = status
             self.loadProgress = progress
         }
@@ -343,19 +365,17 @@ final class AppModel: ObservableObject {
     private func finishLoad(_ token: UUID, src: Source) {
         DispatchQueue.main.async {
             guard self.loadToken == token else { return }
+            let silent = self.silentRefresh
             self.loading = false
             self.loadProgress = 1
             self.connected = true
             self.connectMessage = src.name
-            self.loadStatus = "Source prête — LIVE \(self.channels.count) · VOD \(self.vodAll.count) · SERIE \(self.seriesAll.count)"
-            CatalogCache.save(sourceId: src.id, snapshot: CatalogSnapshot(
-                savedAt: Date().timeIntervalSince1970,
-                tvGenres: self.tvGenres,
-                vodGenres: self.vodGenres,
-                seriesGenres: self.seriesGenres,
-                channels: self.channels,
-                vodAll: self.vodAll,
-                seriesAll: self.seriesAll))
+            if silent {
+                self.loadStatus = ""
+            } else {
+                self.loadStatus = "Source prête — LIVE \(self.channels.count) · VOD \(self.vodAll.count) · SERIE \(self.seriesAll.count)"
+            }
+            self.persistCache(src)
         }
     }
 
@@ -364,6 +384,14 @@ final class AppModel: ObservableObject {
             guard self.loadToken == token else { return }
             self.loading = false
             let hasData = !self.channels.isEmpty || !self.vodAll.isEmpty || !self.seriesAll.isEmpty
+            if self.silentRefresh {
+                self.loadStatus = ""
+                if !hasData {
+                    self.connected = false
+                    self.connectMessage = error.localizedDescription
+                }
+                return
+            }
             if hasData {
                 self.loadStatus = "Mise à jour impossible — catalogue en cache affiché"
             } else {
@@ -380,8 +408,10 @@ final class AppModel: ObservableObject {
             if !tv.isEmpty || self.tvGenres.isEmpty { self.tvGenres = tv }
             if !vod.isEmpty || self.vodGenres.isEmpty { self.vodGenres = vod }
             if !series.isEmpty || self.seriesGenres.isEmpty { self.seriesGenres = series }
-            self.loadProgress = max(self.loadProgress, 0.12)
-            self.loadStatus = "Catégories : \(tv.count) LIVE · \(vod.count) VOD · \(series.count) SERIE"
+            if !self.silentRefresh {
+                self.loadProgress = max(self.loadProgress, 0.12)
+                self.loadStatus = "Catégories : \(tv.count) LIVE · \(vod.count) VOD · \(series.count) SERIE"
+            }
         }
     }
 
@@ -409,19 +439,32 @@ final class AppModel: ObservableObject {
                 guard self.loadToken == token else { return }
                 self.applyGenres(token, tv: tvG, vod: vodG, series: serG)
 
-                self.applyProgress(token, "LIVE, VOD et séries en cours…", 0.14)
+                // 1) Le direct d'abord : il s'affiche tout de suite, puis films
+                // et séries arrivent en parallèle (méthode Haizer).
+                self.applyProgress(token, "LIVE…", 0.12)
+                let chs = await c.loadChannels(tvGenres: tvG)
+                guard self.loadToken == token else { return }
+                DispatchQueue.main.async {
+                    guard self.loadToken == token else { return }
+                    if !chs.isEmpty || self.channels.isEmpty { self.channels = chs }
+                    if !self.silentRefresh {
+                        self.loadProgress = max(self.loadProgress, 0.38)
+                        self.loadStatus = "LIVE — \(self.channels.count) chaînes"
+                    }
+                    self.persistCache(src)
+                }
+
+                self.applyProgress(token, "VOD et séries…", 0.42)
 
                 enum Piece {
-                    case live([TVChannel])
                     case vod([CatalogItem])
                     case series([CatalogItem])
                 }
                 await withTaskGroup(of: Piece.self) { group in
-                    group.addTask { .live(await c.loadChannels(tvGenres: tvG)) }
                     group.addTask {
                         .vod(await c.loadCatalog(section: "vod", genres: vodG, progress: { n in
                             DispatchQueue.main.async {
-                                guard self.loadToken == token else { return }
+                                guard self.loadToken == token, !self.silentRefresh else { return }
                                 self.loadStatus = "VOD — \(n) films chargés…"
                             }
                         }))
@@ -429,7 +472,7 @@ final class AppModel: ObservableObject {
                     group.addTask {
                         .series(await c.loadCatalog(section: "series", genres: serG, progress: { n in
                             DispatchQueue.main.async {
-                                guard self.loadToken == token else { return }
+                                guard self.loadToken == token, !self.silentRefresh else { return }
                                 self.loadStatus = "SERIE — \(n) séries chargées…"
                             }
                         }))
@@ -437,26 +480,25 @@ final class AppModel: ObservableObject {
                     for await piece in group {
                         if self.loadToken != token { group.cancelAll(); return }
                         switch piece {
-                        case .live(let chs):
-                            DispatchQueue.main.async {
-                                guard self.loadToken == token else { return }
-                                if !chs.isEmpty || self.channels.isEmpty { self.channels = chs }
-                                self.loadProgress = max(self.loadProgress, 0.38)
-                                self.loadStatus = "LIVE — \(self.channels.count) chaînes"
-                            }
                         case .vod(let vods):
                             DispatchQueue.main.async {
                                 guard self.loadToken == token else { return }
                                 if !vods.isEmpty || self.vodAll.isEmpty { self.vodAll = vods }
-                                self.loadProgress = max(self.loadProgress, 0.70)
-                                self.loadStatus = "VOD — \(self.vodAll.count) films"
+                                if !self.silentRefresh {
+                                    self.loadProgress = max(self.loadProgress, 0.70)
+                                    self.loadStatus = "VOD — \(self.vodAll.count) films"
+                                }
+                                self.persistCache(src)
                             }
                         case .series(let sers):
                             DispatchQueue.main.async {
                                 guard self.loadToken == token else { return }
                                 if !sers.isEmpty || self.seriesAll.isEmpty { self.seriesAll = sers }
-                                self.loadProgress = max(self.loadProgress, 0.92)
-                                self.loadStatus = "SERIE — \(self.seriesAll.count) séries"
+                                if !self.silentRefresh {
+                                    self.loadProgress = max(self.loadProgress, 0.92)
+                                    self.loadStatus = "SERIE — \(self.seriesAll.count) séries"
+                                }
+                                self.persistCache(src)
                             }
                         }
                     }
@@ -498,22 +540,31 @@ final class AppModel: ObservableObject {
                         DispatchQueue.main.async {
                             guard self.loadToken == token else { return }
                             if !chs.isEmpty || self.channels.isEmpty { self.channels = chs }
-                            self.loadProgress = max(self.loadProgress, 0.38)
-                            self.loadStatus = "LIVE — \(self.channels.count) chaînes"
+                            if !self.silentRefresh {
+                                self.loadProgress = max(self.loadProgress, 0.38)
+                                self.loadStatus = "LIVE — \(self.channels.count) chaînes"
+                            }
+                            self.persistCache(src)
                         }
                     case .vod(let vods):
                         DispatchQueue.main.async {
                             guard self.loadToken == token else { return }
                             if !vods.isEmpty || self.vodAll.isEmpty { self.vodAll = vods }
-                            self.loadProgress = max(self.loadProgress, 0.70)
-                            self.loadStatus = "VOD — \(self.vodAll.count) films"
+                            if !self.silentRefresh {
+                                self.loadProgress = max(self.loadProgress, 0.70)
+                                self.loadStatus = "VOD — \(self.vodAll.count) films"
+                            }
+                            self.persistCache(src)
                         }
                     case .series(let sers):
                         DispatchQueue.main.async {
                             guard self.loadToken == token else { return }
                             if !sers.isEmpty || self.seriesAll.isEmpty { self.seriesAll = sers }
-                            self.loadProgress = max(self.loadProgress, 0.92)
-                            self.loadStatus = "SERIE — \(self.seriesAll.count) séries"
+                            if !self.silentRefresh {
+                                self.loadProgress = max(self.loadProgress, 0.92)
+                                self.loadStatus = "SERIE — \(self.seriesAll.count) séries"
+                            }
+                            self.persistCache(src)
                         }
                     }
                 }
@@ -540,6 +591,7 @@ final class AppModel: ObservableObject {
                     self.vodGenres = content.vodGenres
                     self.seriesAll = []
                     self.seriesGenres = []
+                    self.persistCache(src)
                 }
                 self.finishLoad(token, src: src)
             } catch {
