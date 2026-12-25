@@ -300,6 +300,22 @@ final class AppModel: ObservableObject {
             }
         }
 
+        // Les clients sont créés même au lancement sans réseau : la lecture
+        // (résolution du lien), l'EPG et les infos restent disponibles depuis
+        // le cache instantanément.
+        switch src.kind {
+        case .stalker:
+            stalker = StalkerClient(source: src)
+        case .xtream:
+            xtream = XtreamClient(source: src)
+        default:
+            if let xt = XtreamClient.fromPlaylistURL(src.url) {
+                xtream = xt
+            } else {
+                m3u = M3uClient(urlString: src.url)
+            }
+        }
+
         guard needNetwork else { return }
 
         switch src.kind {
@@ -309,7 +325,6 @@ final class AppModel: ObservableObject {
             startXtreamLoad(XtreamClient(source: src), src: src, token: token)
         default:
             if let xt = XtreamClient.fromPlaylistURL(src.url) {
-                xtream = xt
                 startXtreamLoad(xt, src: src, token: token)
             } else {
                 startM3uLoad(src, token)

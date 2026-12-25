@@ -114,7 +114,7 @@ struct HomeView: View {
         }
         .frame(width: 1920, height: tileH)
         .offset(y: 1080 - 45 - tileH)
-        .animation(.easeOut(duration: 0.18), value: app.section)
+        .animation(.easeOut(duration: 0.12), value: app.section)
     }
 
     private func tabTile(_ id: String, active: Bool) -> some View {
