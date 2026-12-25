@@ -587,7 +587,7 @@ final class StalkerClient {
     }
 
     private func episodesFrom(_ rows: [[String: Any]], seriesName: String, season: Int) -> [Episode] {
-        return rows.enumerated().compactMap { idx, e in
+        return rows.enumerated().compactMap { (idx, e) -> Episode? in
             let nm = str(e["name"])
             let cmd = str(e["cmd"])
             let eid = str(e["id"])

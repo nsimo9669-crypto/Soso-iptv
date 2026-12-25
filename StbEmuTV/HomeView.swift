@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 struct HomeView: View {
     @EnvironmentObject var app: AppModel
@@ -121,7 +122,7 @@ struct HomeView: View {
         let imgName = AppModel.tileImage(id)
         let fontSize: CGFloat = label.count > 6 ? 22 : (label.count > 4 ? 27 : 32)
         return ZStack {
-            if let ui = loadBundleImage(imgName, ext: "png") {
+            if let ui = UIImage(named: imgName) ?? loadBundleImage(imgName, ext: "png") {
                 Image(uiImage: ui).resizable().scaledToFill().frame(width: 300, height: 118).clipped()
             } else {
                 Color(hex: 0x1B5FE3)
