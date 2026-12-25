@@ -3,7 +3,7 @@ import UIKit
 
 struct HomeView: View {
     @EnvironmentObject var app: AppModel
-    @FocusState private var focused: Bool
+    @State private var son: Bool = false
     @State private var selRow: Int = 0
 
     private var rows: [HomeRow] { app.homeRows() }
@@ -14,35 +14,24 @@ struct HomeView: View {
 
     var body: some View {
         ZStack(alignment: .topLeading) {
-            Button {
-                activateSelected()
-            } label: {
-                ZStack(alignment: .topLeading) {
-                    Color.clear
-                        .frame(width: 1920, height: 1080)
-                        .contentShape(Rectangle())
-                    listPanel
-                    if app.section == "reglages" {
-                        Text("OK : changer la valeur")
-                            .font(.system(size: 21, weight: .semibold))
-                            .foregroundColor(Color(hex: 0xCFE2FF))
-                            .offset(x: 615, y: 1080 - 110)
-                    }
-                    tabBar
-                }
-                .frame(width: 1920, height: 1080, alignment: .topLeading)
+            Color.clear
+                .frame(width: 1920, height: 1080)
                 .contentShape(Rectangle())
+            listPanel
+            if app.section == "reglages" {
+                Text("OK : changer la valeur")
+                    .font(.system(size: 21, weight: .semibold))
+                    .foregroundColor(Color(hex: 0xCFE2FF))
+                    .offset(x: 615, y: 1080 - 110)
             }
-            .buttonStyle(BoutonSansEffet())
-            .focused($focused)
-            .focusEffectDisabled()
-            .onMoveCommand { dir in move(dir) }
+            tabBar
         }
         .frame(width: 1920, height: 1080, alignment: .topLeading)
+        .navigationSonore(alternance: son, onSelect: activateSelected,
+                          onMove: { dir in move(dir) })
         .onExitCommand { app.back() }
         .onAppear {
             clampSel()
-            DispatchQueue.main.async { focused = true }
         }
         .onChange(of: app.section) { _ in
             selRow = 0
@@ -153,6 +142,7 @@ struct HomeView: View {
     // MARK: navigation télécommande
 
     private func move(_ dir: MoveCommandDirection) {
+        son.toggle()
         let count = rows.count
         switch dir {
         case .left:

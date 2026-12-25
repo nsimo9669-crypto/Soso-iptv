@@ -21,8 +21,22 @@ final class StalkerClient {
     let mac: String
     let serial: String
     let deviceId: String
-    private(set) var token: String = ""
-    private(set) var endpoint: String = ""
+    /// Jeton et point d'entrée partagés par plusieurs tâches en parallèle
+    /// (chargement paginé, EPG, préchargement du zapping). Sans verrou, une
+    /// écriture pendant une lecture déclenche le piège d'exclusivité Swift
+    /// (« Simultaneous accesses ») : c'était une des causes des plantages
+    /// aléatoires pendant le zapping et l'import.
+    private let etatLock = NSLock()
+    private var _token = ""
+    private var _endpoint = ""
+    var token: String {
+        get { etatLock.lock(); defer { etatLock.unlock() }; return _token }
+        set { etatLock.lock(); _token = newValue; etatLock.unlock() }
+    }
+    var endpoint: String {
+        get { etatLock.lock(); defer { etatLock.unlock() }; return _endpoint }
+        set { etatLock.lock(); _endpoint = newValue; etatLock.unlock() }
+    }
     private let endpoints: [String]
     private let connectLock = NSLock()
     private var connectTask: Task<String, Error>?
@@ -79,11 +93,11 @@ final class StalkerClient {
         ]
     }
 
-    private var authHeaders: [String: String] {
+    private func authHeaders(_ jeton: String) -> [String: String] {
         var h = baseHeaders
-        if !token.isEmpty {
-            h["Authorization"] = "Bearer \(token)"
-            h["Cookie"] = cookieBase + "; token=\(token)"
+        if !jeton.isEmpty {
+            h["Authorization"] = "Bearer \(jeton)"
+            h["Cookie"] = cookieBase + "; token=\(jeton)"
         }
         return h
     }
@@ -98,6 +112,8 @@ final class StalkerClient {
         guard var comps = URLComponents(string: endpoint) else { return nil }
         var query = params
         query["JsHttpRequest"] = "1-xml"
+        // Un seul instantané du jeton pour toute la requête : URL, en-têtes
+        // et envoi utilisent la même valeur.
         let useToken = tk ?? token
         if !useToken.isEmpty { query["token"] = useToken }
         query["_"] = "\(Int(Date().timeIntervalSince1970 * 1000))"
@@ -106,7 +122,7 @@ final class StalkerClient {
         var req = URLRequest(url: url)
         req.timeoutInterval = timeout
         req.cachePolicy = .reloadIgnoringLocalCacheData
-        for (k, v) in authHeaders { req.setValue(v, forHTTPHeaderField: k) }
+        for (k, v) in authHeaders(useToken) { req.setValue(v, forHTTPHeaderField: k) }
         do {
             let (data, resp) = try await URLSession.shared.data(for: req)
             guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else { return nil }
@@ -853,8 +869,13 @@ final class StalkerClient {
         if type != "itv", !item.id.isEmpty { forms.append("/media/\(item.id).mpg") }
 
         for pass in 0..<2 {
-            if pass == 1 || token.isEmpty {
-                token = ""
+            let jetonActuel = token
+            if pass == 1 || jetonActuel.isEmpty {
+                // N'efface le jeton que s'il n'a pas déjà été renouvelé par une
+                // autre tâche entre-temps.
+                etatLock.lock()
+                if _token == jetonActuel { _token = "" }
+                etatLock.unlock()
                 _ = try? await sharedConnect()
                 headers = PlaybackIdentity(mac: mac, token: token, base: base).headers
             }

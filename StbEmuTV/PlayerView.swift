@@ -18,7 +18,12 @@ struct PlayerView: View {
     @State private var menuSel: Int = -1
     @State private var requestId = UUID()
     @State private var pendingResume: Double? = nil
-    @FocusState private var focused: Bool
+    @State private var son: Bool = false
+    /// Choix de reprise pour un film / un épisode : rien ne démarre avant.
+    @State private var repriseDialog: Bool = false
+    @State private var repriseCible: Double = 0
+    @FocusState private var dialogFocus: Int?
+    @State private var osdTaskToken = UUID()
 
     private struct MenuOption {
         let id: String
@@ -32,31 +37,6 @@ struct PlayerView: View {
                 Color.black
                 VLCSurface(engine: engine)
                     .frame(width: geo.size.width, height: geo.size.height)
-
-                // Bouton plein écran : reçoit OK et toutes les flèches
-                Button {
-                    activateSelected()
-                } label: {
-                    Color.clear
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(BoutonSansEffet())
-                .focused($focused)
-                .focusEffectDisabled()
-                .onMoveCommand { dir in handle(dir) }
-                .onPlayPauseCommand { engine.toggle() }
-                .frame(width: geo.size.width, height: geo.size.height)
-
-                if loading && errorMsg.isEmpty {
-                    VStack(spacing: 16) {
-                        ProgressView()
-                        Text(channels.isEmpty ? "Chargement…" : "Chargement de la chaîne…")
-                            .font(.system(size: 28, weight: .semibold))
-                            .foregroundColor(.white)
-                    }
-                    .padding(34)
-                    .background(RoundedRectangle(cornerRadius: 14).fill(Color.black.opacity(0.62)))
-                }
 
                 if !errorMsg.isEmpty {
                     VStack(spacing: 10) {
@@ -74,14 +54,27 @@ struct PlayerView: View {
                 }
 
                 if showOsd && errorMsg.isEmpty {
-                    menuOverlay
+                    bannerOverlay
+                }
+
+                if repriseDialog {
+                    reprisePrompt
                 }
             }
+            .frame(width: geo.size.width, height: geo.size.height)
         }
         .ignoresSafeArea()
-        .onExitCommand { quit() }
+        .navigationSonore(actif: !repriseDialog, alternance: son,
+                          onSelect: activateSelected,
+                          onMove: { dir in
+                              handle(dir)
+                              son.toggle()
+                          })
+        .onPlayPauseCommand { engine.toggle() }
+        .onExitCommand {
+            quit()
+        }
         .onAppear {
-            DispatchQueue.main.async { focused = true }
             start()
             startAutoSave()
         }
@@ -100,7 +93,6 @@ struct PlayerView: View {
                     pendingResume = nil
                     engine.seek(to: r)
                 }
-                DispatchQueue.main.async { focused = true }
             }
         }
         .onReceive(engine.$failure) { f in
@@ -111,7 +103,68 @@ struct PlayerView: View {
         }
     }
 
-    // MARK: Petit menu (s'affiche avec ▲, disparaît tout seul)
+    // MARK: Reprise de lecture (VOD / épisodes)
+
+    private var reprisePrompt: some View {
+        VStack(spacing: 26) {
+            Text("Reprendre la lecture ?")
+                .font(.system(size: 40, weight: .bold))
+                .foregroundColor(.white)
+            Text(item.title)
+                .font(.system(size: 26, weight: .semibold))
+                .foregroundColor(.white.opacity(0.82))
+                .lineLimit(2)
+                .multilineTextAlignment(.center)
+            Text("Tu t'étais arrêté à \(timeString(repriseCible)).")
+                .font(.system(size: 22, weight: .medium))
+                .foregroundColor(Color(hex: 0xCFE2FF))
+            HStack(spacing: 26) {
+                Button {
+                    validerReprise(true)
+                } label: {
+                    Text("REPRENDRE À \(timeString(repriseCible))")
+                        .font(.system(size: 24, weight: .bold))
+                        .foregroundColor(Color(hex: 0x0A2A6B))
+                        .padding(.horizontal, 30).padding(.vertical, 18)
+                        .background(Color.white, in: RoundedRectangle(cornerRadius: 12))
+                }
+                .buttonStyle(BoutonSansEffet())
+                .focused($dialogFocus, equals: 0)
+
+                Button {
+                    validerReprise(false)
+                } label: {
+                    Text("DEPUIS LE DÉBUT")
+                        .font(.system(size: 24, weight: .bold))
+                        .foregroundColor(.white)
+                        .padding(.horizontal, 30).padding(.vertical, 18)
+                        .background(Color(hex: 0x1A54D6), in: RoundedRectangle(cornerRadius: 12))
+                        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.white.opacity(0.35), lineWidth: 1.5))
+                }
+                .buttonStyle(BoutonSansEffet())
+                .focused($dialogFocus, equals: 1)
+            }
+        }
+        .padding(52)
+        .background(RoundedRectangle(cornerRadius: 24).fill(Color.black.opacity(0.82)))
+        .overlay(RoundedRectangle(cornerRadius: 24).stroke(Color.white.opacity(0.18), lineWidth: 1))
+        .onAppear {
+            DispatchQueue.main.async { dialogFocus = 0 }
+        }
+    }
+
+    private func validerReprise(_ reprendre: Bool) {
+        if !reprendre {
+            app.clearResume(for: item.resumeKey)
+            repriseCible = 0
+        }
+        repriseDialog = false
+        dialogFocus = nil
+        lancerFlux()
+        showOsdTemporarily(seconds: 5)
+    }
+
+    // MARK: Bandeau moderne (calqué sur la maquette, sans message de chargement)
 
     private var currentChannel: TVChannel? {
         guard !channels.isEmpty, idx >= 0, idx < channels.count else { return nil }
@@ -122,7 +175,7 @@ struct PlayerView: View {
     private var menuPrograms: [EPGProgram] {
         guard let ch = currentChannel else { return [] }
         let now = Date().timeIntervalSince1970
-        return Array(app.epgFor(ch).filter { $0.stop > now }.prefix(4))
+        return Array(app.epgFor(ch).filter { $0.stop > now }.prefix(3))
     }
 
     private var menuHint: String {
@@ -141,7 +194,7 @@ struct PlayerView: View {
         if !key.isEmpty {
             let r = app.resumePosition(for: key)
             if r > 10 {
-                out.append(MenuOption(id: "resume", title: "REPRENDRE LA LECTURE", value: timeString(r)))
+                out.append(MenuOption(id: "resume", title: "REPRENDRE", value: timeString(r)))
             }
         }
         out.append(MenuOption(id: "audio", title: "PISTE AUDIO",
@@ -149,92 +202,321 @@ struct PlayerView: View {
         if engine.subtitleCount > 0 {
             out.append(MenuOption(id: "subs", title: "SOUS-TITRES", value: engine.subtitleName))
         }
-        out.append(MenuOption(id: "aspect", title: "FORMAT D'IMAGE", value: app.settings.aspectLabel))
+        out.append(MenuOption(id: "aspect", title: "FORMAT", value: app.settings.aspectLabel))
         return out
     }
 
-    private var menuOverlay: some View {
-        let now = Date().timeIntervalSince1970
-        let programs = menuPrograms
+    private var bannerOverlay: some View {
+        TimelineView(.periodic(from: Date(), by: 1)) { context in
+            banniere(now: context.date.timeIntervalSince1970, date: context.date)
+        }
+    }
+
+    @ViewBuilder
+    private func banniere(now: TimeInterval, date: Date) -> some View {
         let options = menuOptions
-        let liveTitle = currentChannel?.name ?? osdTitle
-        let currentProg = programs.first { $0.start <= now && now < $0.stop }
-        let subLine: String = {
-            if let c = currentProg { return "En cours : " + c.title }
-            if let ch = currentChannel, let n = ch.epgNow { return epgClock(n.start) + " · " + n.title }
-            return osdSub
+        let programs = menuPrograms
+        let prog = programs.first { $0.start <= now && now < $0.stop } ?? programs.first
+        let suivant: EPGProgram? = {
+            guard let p = prog else { return nil }
+            return programs.first { $0.start >= p.stop }
         }()
-        return VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 14) {
-                Text("🇫🇷").font(.system(size: 30))
-                Text(liveTitle)
-                    .font(.system(size: 40, weight: .semibold))
-                    .foregroundColor(.white)
-                    .lineLimit(1)
+        let liveTitle = currentChannel?.name ?? osdTitle
+        let numero = String(format: "%03d", idx + 1)
+
+        VStack(spacing: 0) {
+            HStack {
+                Spacer()
+                if item.isLive {
+                    liveBadge
+                }
             }
-            if !subLine.isEmpty {
-                Text(subLine)
-                    .font(.system(size: 22, weight: .semibold))
-                    .foregroundColor(Color(hex: 0xD7E5FF))
-                    .lineLimit(2)
-            }
-            if !programs.isEmpty {
-                Divider().overlay(Color.white.opacity(0.25))
-                VStack(alignment: .leading, spacing: 8) {
-                    ForEach(Array(programs.enumerated()), id: \.offset) { _, p in
-                        let live = p.start <= now && now < p.stop
+            .padding(.horizontal, 40)
+            .padding(.top, 34)
+
+            Spacer(minLength: 0)
+
+            VStack(spacing: 18) {
+                // Pastilles d'actions (les options réelles du lecteur)
+                HStack(spacing: 14) {
+                    ForEach(Array(options.enumerated()), id: \.offset) { i, opt in
+                        pastille(titre: opt.title, valeur: opt.value, actif: i == menuSel)
+                    }
+                    Spacer(minLength: 0)
+                    Text(menuHint)
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundColor(.white.opacity(0.55))
+                        .lineLimit(1)
+                }
+
+                // Carte principale
+                HStack(alignment: .center, spacing: 24) {
+                    logoTile(liveTitle)
+
+                    VStack(alignment: .leading, spacing: 9) {
                         HStack(spacing: 12) {
-                            Text(epgClock(p.start))
-                                .font(.system(size: 21, weight: .semibold))
-                                .foregroundColor(live ? Color(hex: 0x7CE0FF) : Color(hex: 0xB9CDF5))
-                                .frame(width: 78, alignment: .leading)
-                            Text(p.title)
-                                .font(.system(size: 23, weight: live ? .bold : .semibold))
+                            if item.isLive {
+                                Text(numero)
+                                    .font(.system(size: 32, weight: .heavy))
+                                    .foregroundColor(Color(hex: 0x38BDF8))
+                                    .monospacedDigit()
+                            }
+                            Text(liveTitle)
+                                .font(.system(size: 40, weight: .bold))
                                 .foregroundColor(.white)
                                 .lineLimit(1)
+                            badgeHD(liveTitle)
+                            if !item.isLive, !osdSub.isEmpty {
+                                Text(osdSub)
+                                    .font(.system(size: 20, weight: .semibold))
+                                    .foregroundColor(.white.opacity(0.65))
+                                    .lineLimit(1)
+                            }
+                        }
+
+                        if item.isLive {
+                            if let p = prog {
+                                HStack(spacing: 10) {
+                                    Image(systemName: "play.fill")
+                                        .font(.system(size: 19))
+                                        .foregroundColor(Color(hex: 0x67E8F9))
+                                    Text(p.title)
+                                        .font(.system(size: 27, weight: .semibold))
+                                        .foregroundColor(.white)
+                                        .lineLimit(1)
+                                }
+                                barreProgression(ratio: p.stop > p.start ?
+                                    min(1, max(0, (now - p.start) / (p.stop - p.start))) : 0)
+                                HStack(spacing: 12) {
+                                    Text("\(epgClock(p.start)) – \(epgClock(p.stop))")
+                                        .font(.system(size: 18, weight: .semibold))
+                                        .foregroundColor(.white.opacity(0.78))
+                                        .monospacedDigit()
+                                    Spacer(minLength: 0)
+                                    if p.stop > now {
+                                        Image(systemName: "clock")
+                                            .font(.system(size: 16, weight: .semibold))
+                                            .foregroundColor(.white.opacity(0.75))
+                                        Text("\(max(1, Int(ceil((p.stop - now) / 60)))) min restantes")
+                                            .font(.system(size: 18, weight: .semibold))
+                                            .foregroundColor(.white.opacity(0.8))
+                                            .monospacedDigit()
+                                    }
+                                }
+                                HStack(spacing: 10) {
+                                    Image(systemName: "forward.end.fill")
+                                        .font(.system(size: 15))
+                                        .foregroundColor(.white.opacity(0.65))
+                                    Text(suivant.map { "Suivant : \(epgClock($0.start))  \($0.title)" } ?? "Suivant : —")
+                                        .font(.system(size: 20, weight: .medium))
+                                        .foregroundColor(.white.opacity(0.78))
+                                        .lineLimit(1)
+                                }
+                            } else {
+                                Text(osdSub.isEmpty ? "Programme en cours…" : osdSub)
+                                    .font(.system(size: 24, weight: .semibold))
+                                    .foregroundColor(.white.opacity(0.82))
+                                    .lineLimit(1)
+                            }
+                        } else {
+                            // Film / épisode : position et durée.
+                            barreProgression(ratio: engine.duration > 0 ?
+                                min(1, max(0, engine.position / engine.duration)) : 0)
+                            HStack(spacing: 12) {
+                                Text(timeString(engine.position))
+                                    .font(.system(size: 18, weight: .semibold))
+                                    .foregroundColor(.white.opacity(0.8))
+                                    .monospacedDigit()
+                                Spacer(minLength: 0)
+                                if engine.duration > 0 {
+                                    Text("-" + timeString(max(0, engine.duration - engine.position)))
+                                        .font(.system(size: 18, weight: .semibold))
+                                        .foregroundColor(.white.opacity(0.8))
+                                        .monospacedDigit()
+                                }
+                            }
                         }
                     }
-                }
-            } else if item.isLive {
-                Text("Programme en cours…")
-                    .font(.system(size: 21, weight: .semibold))
-                    .foregroundColor(Color(hex: 0xB9CDF5))
-            }
-            Divider().overlay(Color.white.opacity(0.25))
-            VStack(alignment: .leading, spacing: 6) {
-                ForEach(Array(options.enumerated()), id: \.offset) { i, opt in
-                    let sel = i == menuSel
-                    HStack(spacing: 12) {
-                        Text(opt.title)
-                            .font(.system(size: 21, weight: sel ? .bold : .semibold))
-                            .foregroundColor(sel ? Color(hex: 0xFFFFFF) : Color(hex: 0xD7E5FF))
-                        Spacer(minLength: 0)
-                        Text(opt.value)
-                            .font(.system(size: 21, weight: .semibold))
-                            .foregroundColor(sel ? Color(hex: 0x7CE0FF) : Color(hex: 0xB9CDF5))
-                            .lineLimit(1)
+
+                    Spacer(minLength: 12)
+
+                    VStack(alignment: .trailing, spacing: 7) {
+                        Text(hourText(date))
+                            .font(.system(size: 52, weight: .light))
+                            .foregroundColor(.white)
+                            .monospacedDigit()
+                        Text(dateText(date))
+                            .font(.system(size: 19, weight: .medium))
+                            .foregroundColor(.white.opacity(0.7))
+                        HStack(spacing: 8) {
+                            miniBadge("FHD")
+                            if item.isLive { miniBadge("Dolby Digital+") }
+                        }
+                        HStack(spacing: 8) {
+                            barresSignal(engine.started ? 4 : (engine.isBuffering ? 2 : 1))
+                            Text("Qualité : \(qualiteLabel)")
+                                .font(.system(size: 18, weight: .semibold))
+                                .foregroundColor(Color(hex: 0x7CE0FF))
+                        }
                     }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 5)
-                    .background(
-                        RoundedRectangle(cornerRadius: 7)
-                            .fill(sel ? Color.white.opacity(0.16) : Color.clear)
-                            .overlay(RoundedRectangle(cornerRadius: 7)
-                                .stroke(sel ? Color.white.opacity(0.7) : Color.clear, lineWidth: 2))
-                    )
+                    .frame(width: 210, alignment: .trailing)
                 }
+                .padding(.horizontal, 26)
+                .padding(.vertical, 22)
+                .background(
+                    RoundedRectangle(cornerRadius: 24)
+                        .fill(LinearGradient(colors: [Color.black.opacity(0.78), Color(hex: 0x0A1A3A).opacity(0.72)],
+                                             startPoint: .topLeading, endPoint: .bottomTrailing))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 24)
+                        .stroke(Color.white.opacity(0.16), lineWidth: 1)
+                )
             }
-            Divider().overlay(Color.white.opacity(0.25))
-            Text(menuHint)
-                .font(.system(size: 18, weight: .semibold))
-                .foregroundColor(Color(hex: 0xB9CDF5))
+            .padding(.horizontal, 40)
+            .padding(.bottom, 34)
         }
-        .padding(28)
-        .frame(width: 860, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 14).fill(Color.black.opacity(0.72)))
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
-        .padding(46)
         .allowsHitTesting(false)
+    }
+
+    private var liveBadge: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "tv")
+                .font(.system(size: 20, weight: .semibold))
+            Text("LIVE TV")
+                .font(.system(size: 21, weight: .heavy))
+                .kerning(0.5)
+            Circle()
+                .fill(Color(hex: 0x22C55E))
+                .frame(width: 11, height: 11)
+        }
+        .foregroundColor(.white)
+        .padding(.horizontal, 20).padding(.vertical, 12)
+        .background(Color.black.opacity(0.62), in: Capsule())
+        .overlay(Capsule().stroke(Color.white.opacity(0.18), lineWidth: 1))
+    }
+
+    private func pastille(titre: String, valeur: String, actif: Bool) -> some View {
+        HStack(spacing: 10) {
+            Text(titre)
+                .font(.system(size: 17, weight: actif ? .bold : .semibold))
+            Text(valeur)
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundColor(actif ? Color(hex: 0x061E54).opacity(0.85) : Color(hex: 0x9FD8FF))
+        }
+        .foregroundColor(actif ? Color(hex: 0x061E54) : .white.opacity(0.9))
+        .padding(.horizontal, 18).padding(.vertical, 11)
+        .background(
+            Capsule().fill(actif ? Color(hex: 0x38BDF8) : Color.black.opacity(0.62))
+        )
+        .overlay(
+            Capsule().stroke(actif ? Color.white : Color(hex: 0x38BDF8).opacity(0.5), lineWidth: actif ? 2 : 1)
+        )
+    }
+
+    private func logoTile(_ titre: String) -> some View {
+        let logo = currentChannel?.logo
+        return ZStack {
+            RoundedRectangle(cornerRadius: 16).fill(Color.white.opacity(0.08))
+            if let logo, !logo.isEmpty {
+                CachedImage(url: logo)
+                    .frame(width: 150, height: 122)
+                    .clipped()
+            } else {
+                ZStack {
+                    LinearGradient(colors: paletteColors(titre), startPoint: .topLeading, endPoint: .bottomTrailing)
+                    Text(initiales(titre))
+                        .font(.system(size: 40, weight: .heavy))
+                        .foregroundColor(.white)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.5)
+                        .padding(8)
+                }
+                .frame(width: 150, height: 122)
+            }
+        }
+        .frame(width: 156, height: 130)
+        .clipShape(RoundedRectangle(cornerRadius: 16))
+        .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.white.opacity(0.22), lineWidth: 1.5))
+    }
+
+    private func initiales(_ texte: String) -> String {
+        let mots = texte.split(separator: " ").prefix(3)
+        let lettres = mots.compactMap { $0.first }.map(String.init).joined()
+        return lettres.isEmpty ? "TV" : lettres.uppercased()
+    }
+
+    @ViewBuilder
+    private func badgeHD(_ titre: String) -> some View {
+        let upper = titre.uppercased()
+        let label: String? = upper.contains("4K") || upper.contains("UHD") ? "4K"
+            : (upper.contains("FHD") ? "FHD" : (upper.contains("HD") ? "HD" : nil))
+        if let label {
+            Text(label)
+                .font(.system(size: 15, weight: .heavy))
+                .foregroundColor(Color(hex: 0x38BDF8))
+                .padding(.horizontal, 9).padding(.vertical, 4)
+                .overlay(RoundedRectangle(cornerRadius: 5).stroke(Color(hex: 0x38BDF8), lineWidth: 1.5))
+        }
+    }
+
+    private func barreProgression(ratio: Double) -> some View {
+        GeometryReader { geo in
+            ZStack(alignment: .leading) {
+                Capsule().fill(Color.white.opacity(0.18))
+                LinearGradient(colors: [Color(hex: 0x22D3EE), Color(hex: 0x38BDF8)],
+                               startPoint: .leading, endPoint: .trailing)
+                    .frame(width: max(8, geo.size.width * min(max(ratio, 0), 1)))
+                    .clipShape(Capsule())
+            }
+        }
+        .frame(height: 8)
+    }
+
+    private func miniBadge(_ texte: String) -> some View {
+        Text(texte)
+            .font(.system(size: 14, weight: .heavy))
+            .foregroundColor(.white.opacity(0.9))
+            .padding(.horizontal, 9).padding(.vertical, 4)
+            .overlay(RoundedRectangle(cornerRadius: 5).stroke(Color.white.opacity(0.35), lineWidth: 1))
+    }
+
+    private func barresSignal(_ n: Int) -> some View {
+        HStack(alignment: .bottom, spacing: 3) {
+            ForEach(0..<4, id: \.self) { i in
+                RoundedRectangle(cornerRadius: 1.5)
+                    .fill(i < n ? Color(hex: 0x22C55E) : Color.white.opacity(0.25))
+                    .frame(width: 5, height: CGFloat(6 + i * 4))
+            }
+        }
+    }
+
+    private var qualiteLabel: String {
+        let n = engine.started ? 4 : (engine.isBuffering ? 2 : 1)
+        switch n {
+        case 4: return "Excellente"
+        case 3: return "Bonne"
+        case 2: return "Moyenne"
+        default: return "Faible"
+        }
+    }
+
+    private var dateFormatterJour: DateFormatter {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "fr_FR")
+        f.dateFormat = "EEE d MMM"
+        return f
+    }
+
+    private func hourText(_ d: Date) -> String {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "fr_FR")
+        f.dateFormat = "HH:mm"
+        return f.string(from: d)
+    }
+
+    private func dateText(_ d: Date) -> String {
+        dateFormatterJour.string(from: d)
     }
 
     private func timeString(_ s: Double) -> String {
@@ -262,8 +544,6 @@ struct PlayerView: View {
             }
         }
     }
-
-    @State private var osdTaskToken = UUID()
 
     private func hideOsd() {
         osdTask?.cancel()
@@ -313,7 +593,6 @@ struct PlayerView: View {
             showOsdTemporarily(seconds: 10)
         case "aspect":
             app.cycleSetting("reg_aspect")
-            loading = true
             engine.reopen(settings: app.settings)
             showOsdTemporarily(seconds: 10)
         default:
@@ -328,6 +607,24 @@ struct PlayerView: View {
         idx = item.startIndex
         osdTitle = item.title
         osdSub = item.subtitle
+        // Film / épisode avec un point de reprise : on demande à l'utilisateur
+        // s'il reprend là où il en était ou s'il repart du début.
+        if channels.isEmpty, !item.isLive {
+            let key = item.resumeKey
+            let r = key.isEmpty ? 0 : app.resumePosition(for: key)
+            if r > 10 {
+                repriseCible = r
+                repriseDialog = true
+                showOsdTemporarily(seconds: 5)
+                DispatchQueue.main.async { dialogFocus = 0 }
+                return
+            }
+        }
+        lancerFlux()
+        showOsdTemporarily(seconds: 5)
+    }
+
+    private func lancerFlux() {
         if channels.isEmpty {
             loading = true
             errorMsg = ""
@@ -335,10 +632,12 @@ struct PlayerView: View {
                 let req = UUID()
                 requestId = req
                 engine.open(url: direct.absoluteString, headers: [:], live: item.isLive, settings: app.settings)
+                if repriseCible > 5, !item.isLive { pendingResume = repriseCible }
                 armTimeout(req)
             } else if let payload = item.item {
                 let req = UUID()
                 requestId = req
+                let cible = repriseCible
                 Task {
                     let stream = await app.resolveStream(section: item.section, item: payload)
                     DispatchQueue.main.async {
@@ -349,6 +648,7 @@ struct PlayerView: View {
                             return
                         }
                         self.engine.open(url: s.url, headers: s.headers, live: self.item.isLive, settings: self.app.settings)
+                        if cible > 5, !self.item.isLive { self.pendingResume = cible }
                         self.armTimeout(req)
                     }
                 }
@@ -359,7 +659,6 @@ struct PlayerView: View {
         } else {
             loadCurrent()
         }
-        showOsdTemporarily(seconds: 5)
     }
 
     private func loadCurrent() {
@@ -374,8 +673,8 @@ struct PlayerView: View {
         requestId = req
         let payload = CatalogItem(id: ch.id, name: ch.title, cmd: ch.cmd)
         let section = ch.section
-        // L'ancienne chaîne continue pendant la résolution du nouveau lien
-        // (préchargé pour les voisines) : le passage est quasi immédiat.
+        // L'ancienne chaîne continue jusqu'à ce que le nouveau flux soit prêt :
+        // aucun message de chargement ne s'affiche pendant le passage.
         Task {
             let stream = await app.resolveStream(section: section, item: payload)
             DispatchQueue.main.async {
@@ -396,8 +695,15 @@ struct PlayerView: View {
 
     private func prefetchNeighbours() {
         guard channels.count > 2 else { return }
-        let items = [channels[(idx + 1) % channels.count], channels[(idx - 1 + channels.count) % channels.count]]
-            .map { CatalogItem(id: $0.id, name: $0.title, cmd: $0.cmd) }
+        var cibles: [PlayerChannel] = []
+        // Trois chaînes de chaque côté : un zapping rapide n'attend plus le portail.
+        for d in 1...3 {
+            let a = channels[(idx + d) % channels.count]
+            let b = channels[(idx - d + channels.count) % channels.count]
+            if !cibles.contains(where: { $0.id == a.id }) { cibles.append(a) }
+            if !cibles.contains(where: { $0.id == b.id }) { cibles.append(b) }
+        }
+        let items = cibles.map { CatalogItem(id: $0.id, name: $0.title, cmd: $0.cmd) }
         app.prefetchItems(items, section: "tv")
     }
 

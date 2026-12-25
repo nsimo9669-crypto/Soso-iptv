@@ -262,69 +262,71 @@ final class M3uClient {
 
     private static let session: URLSession = {
         let c = URLSessionConfiguration.default
-        c.timeoutIntervalForRequest = 120
+        c.timeoutIntervalForRequest = 60
         c.timeoutIntervalForResource = 300
+        c.httpMaximumConnectionsPerHost = 6
         return URLSession(configuration: c)
     }()
 
-    func load() async throws -> M3uContent {
+    /// Télécharge et analyse la playlist en flux : les chaînes et les films
+    /// sont publiés au fur et à mesure au lieu d'attendre la fin du fichier.
+    func load(progress: ((M3uContent, Double) -> Void)? = nil) async throws -> M3uContent {
         guard let url = URL(string: urlString) else { throw StalkerError.badURL }
         var req = URLRequest(url: url)
-        req.timeoutInterval = 120
+        req.timeoutInterval = 60
         req.setValue("Mozilla/5.0 (AppleTV)", forHTTPHeaderField: "User-Agent")
-        let (data, _) = try await M3uClient.session.data(for: req)
-        let text = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .isoLatin1) ?? ""
-        return M3uClient.parseContent(text)
+
+        // Chemin rapide : lecture ligne par ligne.
+        do {
+            let (bytes, response) = try await M3uClient.session.bytes(for: req)
+            if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+                throw StalkerError.message("Le serveur a répondu \(http.statusCode)")
+            }
+            let attendu = response.expectedContentLength
+            let etat = M3uParseState()
+            var recus: Int64 = 0
+            var depuis = Date()
+            var lignes = 0
+            for try await ligne in bytes.lines {
+                recus += Int64(ligne.utf8.count + 1)
+                lignes += 1
+                etat.consume(ligne)
+                if let progress, lignes % 300 == 0 || Date().timeIntervalSince(depuis) > 0.25 {
+                    depuis = Date()
+                    let fraction = attendu > 0 ? min(0.96, Double(recus) / Double(attendu)) : 0.5
+                    progress(etat.content(), fraction)
+                }
+            }
+            let out = etat.content()
+            guard !out.channels.isEmpty || !out.vod.isEmpty else {
+                throw StalkerError.message("Playlist vide ou illisible")
+            }
+            progress?(out, 1.0)
+            return out
+        } catch let err as StalkerError {
+            throw err
+        } catch {
+            // Repli (encodage exotique, serveur sans flux) : téléchargement complet.
+            let (data, response) = try await M3uClient.session.data(for: req)
+            if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+                throw StalkerError.message("Le serveur a répondu \(http.statusCode)")
+            }
+            let text = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .isoLatin1) ?? ""
+            let out = M3uClient.parseContent(text)
+            guard !out.channels.isEmpty || !out.vod.isEmpty else {
+                throw StalkerError.message("Playlist vide ou illisible")
+            }
+            progress?(out, 1.0)
+            return out
+        }
     }
 
     static func parseContent(_ text: String) -> M3uContent {
-        var out = M3uContent()
-        var pending: (name: String, logo: String?, group: String)?
-        var liveGroups: [String] = []
-        var vodGroups: [String] = []
-        var liveIndex = 0
-        var vodIndex = 0
-        let videoExts: Set<String> = ["mp4", "mkv", "avi", "mov", "m4v", "webm", "flv", "wmv"]
-
+        let etat = M3uParseState()
         for raw in text.split(whereSeparator: { $0 == "\n" || $0 == "\r" }) {
-            let line = String(raw).trimmingCharacters(in: .whitespacesAndNewlines)
-            if line.isEmpty { continue }
-            if line.hasPrefix("#EXTINF") {
-                let name = line.components(separatedBy: ",").last?.trimmingCharacters(in: .whitespaces) ?? ""
-                let logo = attr(line, "tvg-logo")
-                let group = attr(line, "group-title") ?? ""
-                pending = (name, logo, group)
-            } else if line.hasPrefix("#EXTGRP:") {
-                let g = line.replacingOccurrences(of: "#EXTGRP:", with: "").trimmingCharacters(in: .whitespaces)
-                if !g.isEmpty, var p = pending { p.group = g; pending = p }
-            } else if !line.hasPrefix("#") {
-                if let p = pending {
-                    let gl = p.group.lowercased()
-                    let ext = (URL(string: line)?.pathExtension ?? (line as NSString).pathExtension).lowercased()
-                    let isSeriesGroup = gl.contains("serie") || gl.contains("série")
-                    let isVodGroup = gl.contains("vod") || gl.contains("film") || gl.contains("movie") || gl.contains("cinema") || gl.contains("cinéma") || gl.contains("show")
-                    let isVideoFile = videoExts.contains(ext) && !line.lowercased().contains(".m3u8")
-                    if isSeriesGroup || isVodGroup || isVideoFile {
-                        vodIndex += 1
-                        let gid = p.group.isEmpty ? "VOD" : p.group
-                        if !vodGroups.contains(gid) { vodGroups.append(gid) }
-                        out.vod.append(CatalogItem(id: "m3u-vod-\(vodIndex)", name: p.name, poster: p.logo,
-                                                   cmd: line, provider: gid))
-                    } else {
-                        liveIndex += 1
-                        let gid = p.group.isEmpty ? "LIVE" : p.group
-                        if !liveGroups.contains(gid) { liveGroups.append(gid) }
-                        out.channels.append(TVChannel(id: "m3u-\(liveIndex)", name: p.name, logoText: "",
-                                                      logo: p.logo, genreId: gid, archive: false,
-                                                      cmd: line, epgNow: nil))
-                    }
-                    pending = nil
-                }
-            }
+            etat.consume(String(raw))
         }
-        out.genres = liveGroups.map { Genre(id: $0, title: $0) }
-        out.vodGenres = vodGroups.map { Genre(id: $0, title: $0) }
-        return out
+        return etat.content()
     }
 
     static func attr(_ line: String, _ key: String) -> String? {
@@ -334,5 +336,70 @@ final class M3uClient {
             if let q = rest.firstIndex(of: "\"") { return String(rest[..<q]) }
         }
         return nil
+    }
+}
+
+/// Analyseur M3U incrémental : une ligne à la fois, sans recopier le fichier.
+final class M3uParseState {
+    private var channels: [TVChannel] = []
+    private var vod: [CatalogItem] = []
+    private var liveGroups: [String] = []
+    private var vodGroups: [String] = []
+    private var liveSet = Set<String>()
+    private var vodSet = Set<String>()
+    private var pending: (name: String, logo: String?, group: String)? = nil
+    private var liveIndex = 0
+    private var vodIndex = 0
+    private static let videoExts: Set<String> = ["mp4", "mkv", "avi", "mov", "m4v", "webm", "flv", "wmv"]
+
+    func consume(_ rawLigne: String) {
+        let line = rawLigne.trimmingCharacters(in: .whitespacesAndNewlines)
+        if line.isEmpty { return }
+        if line.hasPrefix("#EXTINF") {
+            let name = line.components(separatedBy: ",").last?.trimmingCharacters(in: .whitespaces) ?? ""
+            let logo = M3uClient.attr(line, "tvg-logo")
+            let group = M3uClient.attr(line, "group-title") ?? ""
+            pending = (name, logo, group)
+        } else if line.hasPrefix("#EXTGRP:") {
+            let g = line.replacingOccurrences(of: "#EXTGRP:", with: "").trimmingCharacters(in: .whitespaces)
+            if !g.isEmpty, var p = pending { p.group = g; pending = p }
+        } else if !line.hasPrefix("#") {
+            guard let p = pending else { return }
+            pending = nil
+            let gl = p.group.lowercased()
+            // Extension sans URL(string:) : beaucoup plus rapide sur des
+            // playlists de dizaines de milliers de lignes.
+            var ext = ""
+            if let point = line.lastIndex(of: ".") {
+                let apres = line[line.index(after: point)...]
+                if apres.count <= 5 { ext = apres.lowercased() }
+            }
+            let isSeriesGroup = gl.contains("serie") || gl.contains("série")
+            let isVodGroup = gl.contains("vod") || gl.contains("film") || gl.contains("movie")
+                || gl.contains("cinema") || gl.contains("cinéma") || gl.contains("show")
+            let isVideoFile = M3uParseState.videoExts.contains(ext) && !line.lowercased().contains(".m3u8")
+            let gid = p.group.isEmpty ? (isSeriesGroup || isVodGroup || isVideoFile ? "VOD" : "LIVE") : p.group
+            if isSeriesGroup || isVodGroup || isVideoFile {
+                vodIndex += 1
+                if vodSet.insert(gid).inserted { vodGroups.append(gid) }
+                vod.append(CatalogItem(id: "m3u-vod-\(vodIndex)", name: p.name, poster: p.logo,
+                                       cmd: line, provider: gid))
+            } else {
+                liveIndex += 1
+                if liveSet.insert(gid).inserted { liveGroups.append(gid) }
+                channels.append(TVChannel(id: "m3u-\(liveIndex)", name: p.name, logoText: "",
+                                          logo: p.logo, genreId: gid, archive: false,
+                                          cmd: line, epgNow: nil))
+            }
+        }
+    }
+
+    func content() -> M3uContent {
+        var out = M3uContent()
+        out.channels = channels
+        out.vod = vod
+        out.genres = liveGroups.map { Genre(id: $0, title: $0) }
+        out.vodGenres = vodGroups.map { Genre(id: $0, title: $0) }
+        return out
     }
 }

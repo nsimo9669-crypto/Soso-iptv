@@ -11,6 +11,170 @@ struct BoutonSansEffet: ButtonStyle {
     }
 }
 
+// MARK: - Cache d'images (fluidité)
+
+/// Charge chaque affiche une seule fois (mémoire + fichiers Caches). AsyncImage
+/// relançait la requête et re-créait la vue à chaque redessin de la grille :
+/// c'était une des causes des saccades en parcourant la VOD.
+final class ImageCache {
+    static let shared = ImageCache()
+
+    private let cache = NSCache<NSString, UIImage>()
+    private let lock = NSLock()
+    private var enVol = Set<String>()
+    private var attentes: [String: [(UIImage?) -> Void]] = [:]
+    private let session: URLSession = {
+        let c = URLSessionConfiguration.default
+        c.timeoutIntervalForRequest = 12
+        c.requestCachePolicy = .returnCacheDataElseLoad
+        c.httpMaximumConnectionsPerHost = 6
+        return URLSession(configuration: c)
+    }()
+
+    private init() {
+        cache.countLimit = 500
+        cache.totalCostLimit = 120 * 1024 * 1024
+    }
+
+    func cached(_ url: String) -> UIImage? {
+        cache.object(forKey: url as NSString)
+    }
+
+    private static func diskURL(_ url: String) -> URL? {
+        guard let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first else { return nil }
+        let dir = base.appendingPathComponent("StbEmuImages", isDirectory: true)
+        if !FileManager.default.fileExists(atPath: dir.path) {
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        }
+        var hash: UInt64 = 0xcbf29ce484222325
+        for b in url.utf8 { hash ^= UInt64(b); hash = hash &* 0x100000001b3 }
+        return dir.appendingPathComponent(String(hash, radix: 16) + ".img")
+    }
+
+    func image(_ urlString: String) async -> UIImage? {
+        if let hit = cached(urlString) { return hit }
+        if let fichier = Self.diskURL(urlString), let data = try? Data(contentsOf: fichier),
+           let disque = UIImage(data: data) {
+            cache.setObject(disque, forKey: urlString as NSString, cost: data.count)
+            return disque
+        }
+        guard let url = URL(string: urlString) else { return nil }
+        return await withCheckedContinuation { continuation in
+            lock.lock()
+            if let hit = cache.object(forKey: urlString as NSString) {
+                lock.unlock()
+                continuation.resume(returning: hit)
+                return
+            }
+            if enVol.contains(urlString) {
+                attentes[urlString, default: []].append { continuation.resume(returning: $0) }
+                lock.unlock()
+                return
+            }
+            enVol.insert(urlString)
+            lock.unlock()
+
+            session.dataTask(with: url) { [weak self] data, response, _ in
+                var image: UIImage? = nil
+                if let data, let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) {
+                    image = UIImage(data: data)
+                    if let image {
+                        if let fichier = Self.diskURL(urlString) { try? data.write(to: fichier, options: .atomic) }
+                        self?.cache.setObject(image, forKey: urlString as NSString, cost: data.count)
+                    }
+                }
+                guard let self else { continuation.resume(returning: image); return }
+                self.lock.lock()
+                self.enVol.remove(urlString)
+                let liste = self.attentes.removeValue(forKey: urlString) ?? []
+                self.lock.unlock()
+                for attente in liste { attente(image) }
+                continuation.resume(returning: image)
+            }.resume()
+        }
+    }
+}
+
+/// Image distante mise en cache (logo de chaîne, affiche).
+struct CachedImage: View {
+    let url: String?
+    @State private var image: UIImage? = nil
+
+    var body: some View {
+        Group {
+            if let image {
+                Image(uiImage: image).resizable().scaledToFill()
+            } else {
+                Color.clear
+            }
+        }
+        .onAppear {
+            if image == nil, let url { image = ImageCache.shared.cached(url) }
+        }
+        .task(id: url) {
+            guard let url, !url.isEmpty else { return }
+            if image == nil { image = ImageCache.shared.cached(url) }
+            if image == nil { image = await ImageCache.shared.image(url) }
+        }
+    }
+}
+
+// MARK: - Son de navigation tvOS
+
+/// Le moteur de focus natif de tvOS ne joue le son de navigation que lorsque
+/// le focus CHANGE réellement d'élément. Pour conserver la navigation
+/// manuelle de cette interface (un seul curseur déplacé par onMoveCommand),
+/// deux boutons invisibles alternent le focus système à chaque flèche : le
+/// changement de focus déclenche alors le vrai son d'Apple, sans aucun son
+/// synthétisé (AVAudioPlayer / AVAudioEngine). OK utilise l'action native
+/// du bouton.
+struct NavigationSonore: ViewModifier {
+    let actif: Bool
+    let alternance: Bool
+    let onSelect: () -> Void
+    let onMove: (MoveCommandDirection) -> Void
+    @FocusState private var focus: Int?
+
+    func body(content: Content) -> some View {
+        content
+            .overlay(alignment: .topLeading) {
+                if actif {
+                    ZStack(alignment: .topLeading) {
+                        bouton(0)
+                        bouton(1)
+                    }
+                }
+            }
+            .onAppear { armer() }
+            .onChange(of: alternance) { _, _ in armer() }
+            .onChange(of: actif) { _, nouveau in if nouveau { armer() } }
+    }
+
+    private func bouton(_ i: Int) -> some View {
+        Button(action: onSelect) {
+            Color(hex: 0x02071C).frame(width: 2, height: 2)
+        }
+        .buttonStyle(BoutonSansEffet())
+        .focusEffectDisabled()
+        .focused($focus, equals: i)
+        .onMoveCommand(perform: onMove)
+    }
+
+    private func armer() {
+        let cible = alternance ? 1 : 0
+        DispatchQueue.main.async { focus = cible }
+    }
+}
+
+extension View {
+    func navigationSonore(actif: Bool = true, alternance: Bool,
+                          onSelect: @escaping () -> Void,
+                          onMove: @escaping (MoveCommandDirection) -> Void) -> some View {
+        modifier(NavigationSonore(actif: actif, alternance: alternance,
+                                  onSelect: onSelect, onMove: onMove))
+    }
+}
+
 struct BgView: View {
     var body: some View {
         GeometryReader { g in
@@ -213,17 +377,12 @@ struct PosterView: View {
     var width: CGFloat = 198
     var height: CGFloat = 273
     var corner: CGFloat = 9
+    @State private var image: UIImage? = nil
 
     var body: some View {
         ZStack(alignment: .topLeading) {
-            if let p = item.poster, let url = URL(string: p) {
-                AsyncImage(url: url) { phase in
-                    if let image = phase.image {
-                        image.resizable().scaledToFill()
-                    } else {
-                        generated
-                    }
-                }
+            if let ui = image {
+                Image(uiImage: ui).resizable().scaledToFill()
             } else {
                 generated
             }
@@ -252,6 +411,14 @@ struct PosterView: View {
                 .stroke(selected ? Color.white : Color.clear, lineWidth: 4.5)
         )
         .scaleEffect(selected ? 1.04 : 1.0)
+        .onAppear {
+            if image == nil, let p = item.poster, !p.isEmpty { image = ImageCache.shared.cached(p) }
+        }
+        .task(id: item.poster) {
+            guard let p = item.poster, !p.isEmpty else { image = nil; return }
+            if image == nil { image = ImageCache.shared.cached(p) }
+            if image == nil { image = await ImageCache.shared.image(p) }
+        }
     }
 
     private var generated: some View {

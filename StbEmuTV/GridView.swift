@@ -14,7 +14,7 @@ struct GridView: View {
     @State private var sortMode: Int = 0
     @State private var showSearch = false
     @State private var detailItem: CatalogItem? = nil
-    @FocusState private var focused: Bool
+    @State private var son: Bool = false
 
     enum ViewMode { case grid, list }
     enum Area { case list, tools }
@@ -35,29 +35,19 @@ struct GridView: View {
 
     var body: some View {
         ZStack(alignment: .topLeading) {
-            Button {
-                activateSelected()
-            } label: {
-                ZStack(alignment: .topLeading) {
-                    Color.clear
-                        .frame(width: 1920, height: 1080)
-                        .contentShape(Rectangle())
-                    detailBackground
-                    HeaderView(section: section == "vod" ? "VOD" : "SERIES", title: headerTitle)
-                    toolbar
-                    content
-                    counter
-                    detailPanel
-                }
-                .frame(width: 1920, height: 1080, alignment: .topLeading)
+            Color.clear
+                .frame(width: 1920, height: 1080)
                 .contentShape(Rectangle())
-            }
-            .buttonStyle(BoutonSansEffet())
-            .focused($focused)
-            .focusEffectDisabled()
-            .onMoveCommand { dir in move(dir) }
+            detailBackground
+            HeaderView(section: section == "vod" ? "VOD" : "SERIES", title: headerTitle)
+            toolbar
+            content
+            counter
+            detailPanel
         }
         .frame(width: 1920, height: 1080, alignment: .topLeading)
+        .navigationSonore(alternance: son, onSelect: activateSelected,
+                          onMove: { dir in move(dir) })
         .onExitCommand { app.back() }
         .sheet(isPresented: $showSearch, onDismiss: { refocus() }) {
             SearchSheet(section: section) { item in
@@ -69,7 +59,6 @@ struct GridView: View {
             }
         }
         .onAppear {
-            DispatchQueue.main.async { focused = true }
             clampSelection()
         }
         .onChange(of: app.gridItems.count) { _ in
@@ -78,7 +67,7 @@ struct GridView: View {
     }
 
     private func refocus() {
-        DispatchQueue.main.async { focused = true }
+        son.toggle()
     }
 
     private func clampSelection() {
@@ -289,6 +278,7 @@ struct GridView: View {
     }
 
     private func move(_ dir: MoveCommandDirection) {
+        son.toggle()
         let toolCount = tools.count
         let count = items.count
         switch dir {

@@ -9,31 +9,16 @@ struct BrowseCategorie: Identifiable, Hashable {
 
 /// Sélecteur à deux colonnes du direct : catégories à gauche, chaînes à droite.
 ///
-/// 2.83 : deux changements par rapport à 2.81.
+/// Le panneau est transparent à gauche, le direct reste visible au travers.
+/// Chaque catégorie et chaque chaîne est un vrai `Button` : le moteur de focus
+/// natif de tvOS gère les quatre directions (gauche / droite entre les deux
+/// colonnes, haut / bas dans la colonne active) et joue le son de navigation
+/// habituel d'Apple. Aucune touche n'est interceptée par l'application.
 ///
-/// 1. **Panneau transparent à gauche** : les deux colonnes sont posées dans
-///    un panneau translucide arrondi à gauche de l'écran (~60 % de la
-///    largeur), le direct reste visible au travers et à droite. Animations
-///    de glissement (0,09 s) sur les déplacements de fenêtre pour un
-///    défilement plus fluide.
-///
-/// 2. **Fenêtres de lignes au lieu d'un ScrollView** : seules 10 catégories et
-///    9 chaînes sont rendues à la fois ; la ligne sélectionnée reste au
-///    centre et la fenêtre glisse d'un cran à chaque flèche. Avec un
-///    `ScrollView`/`scrollTo` sur une liste paresseuse de 12 000 chaînes,
-///    chaque pas de HAUT/BAS relançait la mise en page et tout en bas de la
-///    colonne devenait très lent. Ici chaque appui ne redessine que ~20
-///    lignes : le défilement reste instantané jusqu'à la dernière chaîne.
-///
-/// Le panneau garde LUI-MÊME le focus et traite les quatre flèches. Aucun
-/// bouton natif n'intercepte les touches, donc :
-///   • GAUCHE / DROITE passent toujours d'une colonne à l'autre ;
-///   • HAUT / BAS défilent dans la colonne active, sans attendre le moteur de
-///     focus de tvOS ;
-///   • OK valide la ligne en surbrillance.
-///
-/// Les listes sont indexées par catégorie une seule fois à l'ouverture : le
-/// changement de catégorie est un simple accès au dictionnaire, donc instantané.
+/// OK sur une catégorie passe aux chaînes de cette catégorie, OK sur une
+/// chaîne la lance. Les listes sont indexées par catégorie une seule fois à
+/// l'ouverture : le changement de catégorie est un simple accès au
+/// dictionnaire, donc instantané.
 struct DirectBrowserView: View {
     let categories: [BrowseCategorie]
     /// Chaînes déjà triées, rangées par catégorie, plus deux entrées spéciales
@@ -47,12 +32,11 @@ struct DirectBrowserView: View {
 
     @State private var catIndex: Int
     @State private var chanIndex: Int
-    @State private var colonne: Colonne
     @State private var chaines: [MediaItem]
     @State private var categorieActive: String
-    @FocusState private var focused: Bool
-
-    private enum Colonne { case categories, chaines }
+    /// Ligne focusée : `"cat-<index>"` pour une catégorie, `"ch-<id>"` pour une
+    /// chaîne. C'est le moteur de focus natif qui la déplace.
+    @FocusState private var focusID: String?
 
     // MARK: Géométrie du panneau (écran tvOS 1920 x 1080)
 
@@ -65,11 +49,9 @@ struct DirectBrowserView: View {
 
     private let hauteurCategorie: CGFloat = 54
     private let ecartCategorie: CGFloat = 6
-    private let rangeesCategories = 10
 
     private let hauteurChaine: CGFloat = 78
     private let ecartChaine: CGFloat = 8
-    private let rangeesChaines = 9
 
     private var hauteurListe: CGFloat {
         panneauHauteur - 2 * margeInterieure - hauteurEntete - ecartEnteteListe
@@ -98,7 +80,6 @@ struct DirectBrowserView: View {
         let position = liste.firstIndex(where: { $0.id == currentID }) ?? 0
         _catIndex = State(initialValue: categories.firstIndex(where: { $0.id == categorie }) ?? 0)
         _chanIndex = State(initialValue: position)
-        _colonne = State(initialValue: .chaines)
         _chaines = State(initialValue: liste)
         _categorieActive = State(initialValue: categorie)
     }
@@ -126,69 +107,39 @@ struct DirectBrowserView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
         .contentShape(Rectangle())
-        .focusable()
-        .focused($focused)
-        .focusEffectDisabled()
         .onAppear {
-            // Le panneau prend le focus immédiatement : les flèches lui
-            // arrivent directement, sans passer par le moteur de focus tvOS.
-            // async : laisse le temps à la vue d'entrer dans la hiérarchie,
-            // sinon l'affectation est perdue à l'ouverture.
-            DispatchQueue.main.async { focused = true }
+            // Laisse la vue entrer dans la hiérarchie avant de donner le
+            // focus : sinon l'affectation est perdue à l'ouverture.
+            DispatchQueue.main.async {
+                if focusID == nil {
+                    if chaines.contains(where: { $0.id == identifiantCourant }) {
+                        focusID = "ch-\(identifiantCourant)"
+                    } else if let premiere = chaines.first {
+                        focusID = "ch-\(premiere.id)"
+                    } else if !categories.isEmpty {
+                        focusID = "cat-\(min(catIndex, categories.count - 1))"
+                    }
+                }
+            }
         }
-        .onMoveCommand(perform: deplacer)
-        .onTapGesture(perform: valider)
+        // Le déplacement du focus dans les catégories met à jour la colonne
+        // des chaînes, comme avant.
+        .onChange(of: focusID) { _, id in
+            guard let id else { return }
+            if id.hasPrefix("cat-"), let index = Int(id.dropFirst(4)),
+               categories.indices.contains(index) {
+                catIndex = index
+                if categorieActive != categories[index].id {
+                    appliquerCategorie()
+                }
+                onActivity()
+            } else if id.hasPrefix("ch-"),
+                      let index = chaines.firstIndex(where: { "ch-\($0.id)" == id }) {
+                chanIndex = index
+                onActivity()
+            }
+        }
         .onExitCommand(perform: onClose)
-    }
-
-    // MARK: Navigation
-
-    private func deplacer(_ direction: MoveCommandDirection) {
-        switch direction {
-        case .left:
-            guard colonne == .chaines else { return }
-            colonne = .categories
-        case .right:
-            guard colonne == .categories else { return }
-            guard !chaines.isEmpty else { return }
-            colonne = .chaines
-            chanIndex = min(chanIndex, chaines.count - 1)
-        case .up:
-            if colonne == .categories {
-                guard catIndex > 0 else { return }
-                catIndex -= 1
-                appliquerCategorie()
-            } else {
-                guard chanIndex > 0 else { return }
-                chanIndex -= 1
-            }
-        case .down:
-            if colonne == .categories {
-                guard catIndex < categories.count - 1 else { return }
-                catIndex += 1
-                appliquerCategorie()
-            } else {
-                guard chanIndex < chaines.count - 1 else { return }
-                chanIndex += 1
-            }
-        @unknown default:
-            return
-        }
-        onActivity()
-    }
-
-    /// OK : sur une catégorie on passe aux chaînes, sur une chaîne on la lance.
-    private func valider() {
-        if colonne == .categories {
-            appliquerCategorie()
-            guard !chaines.isEmpty else { return }
-            colonne = .chaines
-            chanIndex = 0
-            onActivity()
-            return
-        }
-        guard chaines.indices.contains(chanIndex) else { return }
-        onSelect(chaines[chanIndex])
     }
 
     private func appliquerCategorie() {
@@ -198,69 +149,72 @@ struct DirectBrowserView: View {
         chanIndex = 0
     }
 
-    // MARK: Fenêtres visibles (la sélection reste au centre)
-
-    private var fenetreCategories: Range<Int> {
-        let total = categories.count
-        guard total > rangeesCategories else { return 0..<total }
-        let depart = min(max(0, catIndex - rangeesCategories / 2), total - rangeesCategories)
-        return depart..<(depart + rangeesCategories)
-    }
-
-    private var fenetreChaines: Range<Int> {
-        let total = chaines.count
-        guard total > rangeesChaines else { return 0..<total }
-        let depart = min(max(0, chanIndex - rangeesChaines / 2), total - rangeesChaines)
-        return depart..<(depart + rangeesChaines)
-    }
-
     // MARK: Colonnes
 
     private var colonneCategories: some View {
         VStack(alignment: .leading, spacing: ecartEnteteListe) {
             entete("square.grid.2x2.fill", "CATÉGORIES", detail: nil, nombre: nil)
 
-            VStack(alignment: .leading, spacing: ecartCategorie) {
-                ForEach(Array(fenetreCategories), id: \.self) { index in
-                    ligneCategorie(index)
+            ScrollViewReader { proxy in
+                ScrollView(.vertical, showsIndicators: false) {
+                    LazyVStack(alignment: .leading, spacing: ecartCategorie) {
+                        ForEach(Array(categories.enumerated()), id: \.element.id) { index, _ in
+                            boutonCategorie(index)
+                                .id("cat-\(index)")
+                        }
+                    }
                 }
-                Spacer(minLength: 0)
+                .frame(height: hauteurListe)
+                .clipped()
+                .onChange(of: focusID) { _, id in
+                    guard let id, id.hasPrefix("cat-") else { return }
+                    withAnimation(.easeOut(duration: 0.05)) {
+                        proxy.scrollTo(id, anchor: .center)
+                    }
+                }
             }
-            .frame(height: hauteurListe, alignment: .top)
-            .clipped()
-            // Glissement doux de la fenêtre d'un cran à chaque flèche.
-            .animation(.easeOut(duration: 0.05), value: catIndex)
-            .animation(.easeOut(duration: 0.05), value: colonne)
         }
         .frame(height: hauteurListe + hauteurEntete + ecartEnteteListe, alignment: .top)
     }
 
-    private func ligneCategorie(_ index: Int) -> some View {
+    private func boutonCategorie(_ index: Int) -> some View {
         let categorie = categories[index]
         let selectionnee = index == catIndex
-        let active = selectionnee && colonne == .categories
-        return HStack(spacing: 10) {
-            Text(categorie.label)
-                .font(.system(size: 23, weight: active ? .bold : .medium))
-                .lineLimit(1)
-                .minimumScaleFactor(0.7)
-            Spacer(minLength: 6)
-            if let compte = categorie.count, compte > 0 {
-                Text("\(compte)")
-                    .font(.system(size: 18, weight: .semibold))
-                    .monospacedDigit()
-                    .opacity(active ? 0.9 : 0.65)
+        let active = focusID == "cat-\(index)"
+        return Button {
+            catIndex = index
+            appliquerCategorie()
+            if let premiere = chaines.first {
+                focusID = "ch-\(premiere.id)"
             }
+            onActivity()
+        } label: {
+            HStack(spacing: 10) {
+                Text(categorie.label)
+                    .font(.system(size: 23, weight: active ? .bold : .medium))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+                Spacer(minLength: 6)
+                if let compte = categorie.count, compte > 0 {
+                    Text("\(compte)")
+                        .font(.system(size: 18, weight: .semibold))
+                        .monospacedDigit()
+                        .opacity(active ? 0.9 : 0.65)
+                }
+            }
+            .foregroundStyle(.white.opacity(active ? 1 : (selectionnee ? 0.9 : 0.72)))
+            .padding(.horizontal, 14)
+            .frame(height: hauteurCategorie)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 12)
+                    .fill(active ? Color.white.opacity(0.30)
+                                 : (selectionnee ? Color.white.opacity(0.13) : Color.clear))
+            )
         }
-        .foregroundStyle(.white.opacity(active ? 1 : (selectionnee ? 0.9 : 0.72)))
-        .padding(.horizontal, 14)
-        .frame(height: hauteurCategorie)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: 12)
-                .fill(active ? Color.white.opacity(0.30)
-                             : (selectionnee ? Color.white.opacity(0.13) : Color.clear))
-        )
+        .buttonStyle(BoutonSansEffetDirect())
+        .focusEffectDisabled()
+        .focused($focusID, equals: "cat-\(index)")
     }
 
     private var colonneChaines: some View {
@@ -275,71 +229,83 @@ struct DirectBrowserView: View {
                     .padding(.leading, 12)
                 Spacer(minLength: 0)
             } else {
-                VStack(alignment: .leading, spacing: ecartChaine) {
-                    ForEach(Array(fenetreChaines), id: \.self) { index in
-                        ligneChaine(index)
+                ScrollViewReader { proxy in
+                    ScrollView(.vertical, showsIndicators: false) {
+                        LazyVStack(alignment: .leading, spacing: ecartChaine) {
+                            ForEach(Array(chaines.enumerated()), id: \.element.id) { index, chaine in
+                                boutonChaine(index, chaine)
+                                    .id("ch-\(chaine.id)")
+                            }
+                        }
                     }
-                    Spacer(minLength: 0)
+                    .frame(height: hauteurListe)
+                    .clipped()
+                    .onChange(of: focusID) { _, id in
+                        guard let id, id.hasPrefix("ch-") else { return }
+                        withAnimation(.easeOut(duration: 0.05)) {
+                            proxy.scrollTo(id, anchor: .center)
+                        }
+                    }
                 }
-                .frame(height: hauteurListe, alignment: .top)
-                .clipped()
-                // Glissement doux de la fenêtre d'un cran à chaque flèche ;
-                // l'animation ne touche que les lignes ajoutées/retirées.
-                .animation(.easeOut(duration: 0.05), value: chanIndex)
-                .animation(.easeOut(duration: 0.05), value: colonne)
             }
         }
         .frame(height: hauteurListe + hauteurEntete + ecartEnteteListe, alignment: .top)
     }
 
-    private func ligneChaine(_ index: Int) -> some View {
-        let chaine = chaines[index]
+    private func boutonChaine(_ index: Int, _ chaine: MediaItem) -> some View {
         let enCours = chaine.id == identifiantCourant
         let selectionnee = index == chanIndex
-        let active = selectionnee && colonne == .chaines
-        return HStack(spacing: 14) {
-            if !chaine.displayNumber.isEmpty {
-                Text(chaine.displayNumber)
-                    .font(.system(size: 20, weight: .heavy))
-                    .foregroundStyle(Palette.focusCyan)
-                    .frame(minWidth: 56, alignment: .trailing)
-            }
-            VStack(alignment: .leading, spacing: 2) {
-                Text(chaine.name)
-                    .font(.system(size: 25, weight: active || enCours ? .bold : .semibold))
-                    .foregroundStyle(.white)
-                    .lineLimit(1)
-                if !chaine.currentProgram.isEmpty {
-                    Text(chaine.currentProgram)
-                        .font(.system(size: 17))
-                        .foregroundStyle(.white.opacity(0.65))
+        let active = focusID == "ch-\(chaine.id)"
+        return Button {
+            onSelect(chaine)
+        } label: {
+            HStack(spacing: 14) {
+                if !chaine.displayNumber.isEmpty {
+                    Text(chaine.displayNumber)
+                        .font(.system(size: 20, weight: .heavy))
+                        .foregroundStyle(Palette.focusCyan)
+                        .frame(minWidth: 56, alignment: .trailing)
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(chaine.name)
+                        .font(.system(size: 25, weight: active || enCours ? .bold : .semibold))
+                        .foregroundStyle(.white)
                         .lineLimit(1)
+                    if !chaine.currentProgram.isEmpty {
+                        Text(chaine.currentProgram)
+                            .font(.system(size: 17))
+                            .foregroundStyle(.white.opacity(0.65))
+                            .lineLimit(1)
+                    }
+                }
+                Spacer(minLength: 8)
+                if favoris.contains(chaine.id) {
+                    Image(systemName: "star.fill")
+                        .font(.system(size: 18))
+                        .foregroundStyle(.yellow)
+                }
+                if enCours {
+                    Text("EN COURS")
+                        .font(.system(size: 14, weight: .heavy))
+                        .foregroundStyle(.black)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 4)
+                        .background(Palette.focusCyan, in: Capsule())
                 }
             }
-            Spacer(minLength: 8)
-            if favoris.contains(chaine.id) {
-                Image(systemName: "star.fill")
-                    .font(.system(size: 18))
-                    .foregroundStyle(.yellow)
-            }
-            if enCours {
-                Text("EN COURS")
-                    .font(.system(size: 14, weight: .heavy))
-                    .foregroundStyle(.black)
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 4)
-                    .background(Palette.focusCyan, in: Capsule())
-            }
+            .padding(.horizontal, 16)
+            .frame(height: hauteurChaine)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 12)
+                    .fill(active ? Color.white.opacity(0.30)
+                                 : (selectionnee ? Color.white.opacity(0.13) : Color.clear))
+            )
+            .clipped()
         }
-        .padding(.horizontal, 16)
-        .frame(height: hauteurChaine)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            RoundedRectangle(cornerRadius: 12)
-                .fill(active ? Color.white.opacity(0.30)
-                             : (selectionnee ? Color.white.opacity(0.13) : Color.clear))
-        )
-        .clipped()
+        .buttonStyle(BoutonSansEffetDirect())
+        .focusEffectDisabled()
+        .focused($focusID, equals: "ch-\(chaine.id)")
     }
 
     private var libelleCategorieActive: String {
@@ -369,5 +335,13 @@ struct DirectBrowserView: View {
         .foregroundStyle(.white.opacity(0.88))
         .padding(.horizontal, 6)
         .frame(height: hauteurEntete)
+    }
+}
+
+/// Style neutre : le panneau garde exactement le même aspect qu'avant, sans
+/// l'effet de focus natif de tvOS (la ligne focusée est dessinée par le code).
+private struct BoutonSansEffetDirect: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
     }
 }

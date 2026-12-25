@@ -77,6 +77,9 @@ struct PlayerScreen: View {
     /// 4a : focus explicite sur le premier bouton du menu, et fermeture
     /// automatique apres 8 s sans action.
     @FocusState private var focusMenu: MenuID?
+    /// Focus de la surface vidéo (aucun panneau ouvert) : c'est elle qui
+    /// reçoit les flèches et OK quand rien d'autre n'est affiché.
+    @FocusState private var focusVideo: Bool
     @State private var menuTask: Task<Void, Never>? = nil
     @State private var bandeauTask: Task<Void, Never>? = nil
     @State private var showKeypad = false
@@ -136,6 +139,13 @@ struct PlayerScreen: View {
         var id: String { rawValue }
     }
 
+    /// Vrai quand aucun panneau, clavier ou boîte de dialogue n'occupe
+    /// l'écran : la surface vidéo reçoit alors la télécommande. Dès qu'un
+    /// panneau est ouvert, le moteur de focus natif navigue entre ses boutons.
+    private var commandesVideoActives: Bool {
+        panel == nil && !showKeypad && !subSearch && !subURL && !quickSearch && !miniGuide
+    }
+
     var body: some View {
         ZStack {
             if miniPlayer {
@@ -166,6 +176,27 @@ struct PlayerScreen: View {
                         .ignoresSafeArea()
                 }
             }
+
+            // Surface de commandes de la télécommande : elle prend le focus
+            // quand aucun panneau n'est ouvert. Dès qu'un panneau s'affiche,
+            // elle n'est plus focusable et le moteur de focus natif de tvOS
+            // navigue entre les boutons (avec le son de navigation d'Apple).
+            Color.clear
+                .contentShape(Rectangle())
+                .focusable(commandesVideoActives)
+                .focused($focusVideo)
+                .onMoveCommand { direction in handleMove(direction) }
+                .onTapGesture {
+                    if miniGuide { miniGuide = false; return }
+                    guard commandesVideoActives else { return }
+                    model.showOSD = false
+                    ouvrirMenu(model.isLive ? .info : .controls)
+                }
+                .onLongPressGesture(minimumDuration: 0.7) {
+                    guard commandesVideoActives else { return }
+                    model.showOSD = false
+                    ouvrirMenu(model.isLive ? .info : .controls)
+                }
 
             // Sous-titres externes (OpenSubtitles / fichier .srt-.vtt).
             if extActif, let cue = cueCourante {
@@ -260,10 +291,10 @@ struct PlayerScreen: View {
         .overlay(alignment: .topTrailing) {
             DebugOverlay(fontSize: 16)
         }
-        // 2.50j : quand le menu est ouvert, c'est lui qui recoit le focus de la
-        // telecommande. Avant, l'image gardait le focus et aucun bouton
-        // n'etait atteignable.
-        .focusable(panel == nil && !showKeypad && !subSearch && !subURL && !quickSearch && !miniGuide)
+        // 2.50j : quand le menu est ouvert, c'est lui qui recoit le focus de
+        // la telecommande. Avant, l'image gardait le focus et aucun bouton
+        // n'etait atteignable. La surface vidéo gère ce focus dans son
+        // propre calque, au-dessus de l'image.
         // 5d : « Reprise a hh:mm:ss » + « Depuis le debut » pendant 5 s.
         .overlay(alignment: .bottomLeading) {
             if let cible = bandeauReprise {
@@ -303,6 +334,7 @@ struct PlayerScreen: View {
             preparerReprise()
             introFaite = false
             startSleepTimerIfNeeded()
+            DispatchQueue.main.async { focusVideo = true }
         }
         .onChange(of: item.id) { _, _ in
             introFaite = false
@@ -358,6 +390,12 @@ struct PlayerScreen: View {
                 focusMenu = nil
             }
         }
+        // Retour au plein écran (panneau fermé, clavier ou recherche
+        // terminés) : la surface vidéo reprend le focus pour recevoir la
+        // télécommande.
+        .onChange(of: commandesVideoActives) { _, actif in
+            if actif { DispatchQueue.main.async { focusVideo = true } }
+        }
         .onExitCommand {
             if miniGuide {
                 miniGuide = false
@@ -380,27 +418,6 @@ struct PlayerScreen: View {
             if model.isLive { model.toggleLivePlayPause() } else { model.togglePlayPause() }
             model.bumpOSD()
         }
-        // 4b : quand le menu est ouvert, les fleches doivent aller au focus
-        // des boutons. Un onMoveCommand laisse en place les CONSOMME : c'est
-        // pour cela qu'on ne pouvait rien selectionner. Le modificateur
-        // n'est donc pose que menu ferme.
-        .onMoveCommand { direction in
-            handleMove(direction)
-        }
-        // OK en plein écran : direct = fiche de la chaîne + options (audio,
-        // sous-titres, format, favori, chaînes…) ; film / série = barre de
-        // lecture avec les mêmes options.
-        .onTapGesture {
-            if miniGuide { miniGuide = false; return }
-            guard panel == nil, !showKeypad, !subSearch, !subURL, !quickSearch else { return }
-            model.showOSD = false
-            ouvrirMenu(model.isLive ? .info : .controls)
-        }
-        .onLongPressGesture(minimumDuration: 0.7) {
-            guard panel == nil, !showKeypad, !subSearch, !subURL, !quickSearch, !miniGuide else { return }
-            model.showOSD = false
-            ouvrirMenu(model.isLive ? .info : .controls)
-        }
     }
 
     // MARK: Télécommande
@@ -408,14 +425,10 @@ struct PlayerScreen: View {
     private func handleMove(_ direction: MoveCommandDirection) {
         // Les boîtes de saisie et le mini-guide gèrent seuls la navigation.
         if subSearch || subURL || quickSearch || miniGuide { return }
-        // 4c : menu ouvert, on deplace NOUS-MEMES le focus d'un bouton a
-        // l'autre. Le moteur de focus de tvOS ne suffisait pas : les fleches
-        // restaient sans effet dans le panneau.
-        if panel != nil {
-            deplacerFocus(direction)
-            return
-        }
-        guard !showKeypad else { return }
+        // Panneau ouvert : ce sont ses boutons qui ont le focus, le moteur
+        // de focus natif de tvOS navigue entre eux. La surface vidéo ne
+        // reçoit plus aucune flèche.
+        guard panel == nil, !showKeypad else { return }
 
         // Flèche HAUT : en direct, ouvre le sélecteur à deux colonnes
         // (catégories puis chaînes) ; en film / série, la barre de lecture.
@@ -1223,55 +1236,6 @@ struct PlayerScreen: View {
         case lecture, moins, plus, favori, chaines, recharger, fermer, st, audio, format, piste(Int)
         case timeshift, direct, mini, miniguide, recherche, intro
         case stOpen, stURL, stTaille, stDecalage
-    }
-
-    /// Ordre des boutons du panneau courant (navigation lineaire).
-    private func idsMenu() -> [MenuID] {
-        switch panel {
-        case .info:
-            return [.timeshift, .direct, .favori, .chaines, .mini, .recharger, .fermer,
-                    .st, .audio, .format, .miniguide, .recherche]
-        case .controls:
-            var ids: [MenuID] = [.lecture]
-            if !model.isLive { ids += [.moins, .plus] }
-            ids += [.favori, .mini, .recharger, .fermer, .st, .audio, .format, .intro]
-            return ids
-        case .audio:
-            return model.audioTracks.indices.map { MenuID.piste($0) } + [.fermer]
-        case .subtitles:
-            var ids: [MenuID] = []
-            if extActif { ids.append(.piste(-2)) }
-            ids.append(.piste(-1))
-            ids += model.subtitleTracks.indices.map { MenuID.piste($0) }
-            ids += [.stOpen, .stURL, .stTaille, .stDecalage, .fermer]
-            return ids
-        case .browse, .none:
-            return []
-        }
-    }
-
-    private func deplacerFocus(_ direction: MoveCommandDirection) {
-        // Le sélecteur deux colonnes du direct gère ses propres flèches.
-        if panel == .browse { return }
-        let ids = idsMenu()
-        guard !ids.isEmpty else { return }
-        let courant = focusMenu.flatMap { ids.firstIndex(of: $0) } ?? 0
-        var suivant = courant
-        switch direction {
-        case .left, .up: suivant = max(0, courant - 1)
-        case .right, .down: suivant = min(ids.count - 1, courant + 1)
-        default: break
-        }
-        focusMenu = ids[suivant]
-        let nom: String
-        switch direction {
-        case .up: nom = "haut"
-        case .down: nom = "bas"
-        case .left: nom = "gauche"
-        default: nom = "droite"
-        }
-        Diagnostics.shared.menu("focus \(suivant + 1)/\(ids.count) · touche \(nom) · audio \(model.audioTracks.count) · sous-titres \(model.subtitleTracks.count)")
-        relancerFermetureAuto()
     }
 
     /// 4a/4c : ouvre le menu, donne le focus au premier bouton et arme la

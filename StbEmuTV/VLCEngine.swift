@@ -31,6 +31,8 @@ final class VLCEngine: NSObject, ObservableObject, VLCMediaPlayerDelegate {
 
     var isPlaying = false
     var position: Double = 0
+    /// Durée estimée du film en cours (pour la barre de progression VOD).
+    var duration: Double = 0
 
     let player = VLCMediaPlayer()
     private var ticker: Timer?
@@ -59,6 +61,8 @@ final class VLCEngine: NSObject, ObservableObject, VLCMediaPlayerDelegate {
     }
 
     deinit {
+        ticker?.invalidate()
+        watchdog?.invalidate()
         if let o = interruptionObserver { NotificationCenter.default.removeObserver(o) }
     }
 
@@ -108,6 +112,7 @@ final class VLCEngine: NSObject, ObservableObject, VLCMediaPlayerDelegate {
         isBuffering = true
         failure = nil
         position = 0
+        duration = 0
         audioTrackName = ""
         subtitleName = "AUCUN"
         subtitleCount = 0
@@ -185,6 +190,10 @@ final class VLCEngine: NSObject, ObservableObject, VLCMediaPlayerDelegate {
 
     func stop() {
         watchdog?.invalidate(); watchdog = nil
+        // Le minuteur de contrôle doit s'arrêter aussi : sinon il continuait à
+        // interroger libVLC toutes les 0,5 s après la fermeture (source de
+        // plantages aléatoires quand la vue du lecteur n'existe plus).
+        ticker?.invalidate(); ticker = nil
         // Comme Haizer : on arrête sans vider media (le remettre à nil coupait
         // le son de la chaîne suivante et pouvait laisser la surface noire).
         player.stop()
@@ -193,6 +202,7 @@ final class VLCEngine: NSObject, ObservableObject, VLCMediaPlayerDelegate {
         isBuffering = false
         failure = nil
         position = 0
+        duration = 0
     }
 
     func toggle() {
@@ -348,6 +358,14 @@ final class VLCEngine: NSObject, ObservableObject, VLCMediaPlayerDelegate {
         let playing = player.isPlaying
         let ms = Double(player.time.intValue)
         if ms.isFinite, ms >= 0 { position = ms / 1000 }
+        // Durée estimée : temps écoulé / fraction lue par libVLC.
+        if !lastLive, duration <= 0, ms > 5_000 {
+            let fraction = Double(player.position)
+            if fraction.isFinite, fraction > 0.02 {
+                let total = ms / fraction / 1000
+                if total.isFinite, total > 5, total < 86_400 { duration = total }
+            }
+        }
         isPlaying = playing
         if playing {
             if !started {
@@ -444,6 +462,7 @@ final class VLCEngine: NSObject, ObservableObject {
     @Published var subtitleCount: Int = 0
     var isPlaying = false
     var position: Double = 0
+    var duration: Double = 0
 
     func attach(_ view: UIView) {}
     func reactivateAudio() {}

@@ -15,14 +15,18 @@ struct CatalogSnapshot: Codable {
 
 enum CatalogCache {
 
-    private static func folder() -> URL? {
+    /// Résolu une seule fois (thread-safe) : appelé depuis la file
+    /// d'écriture et depuis le fil principal en même temps.
+    private static let dossier: URL? = {
         guard let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first else { return nil }
         let dir = base.appendingPathComponent("CatalogCache", isDirectory: true)
         if !FileManager.default.fileExists(atPath: dir.path) {
             try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         }
         return dir
-    }
+    }()
+
+    private static func folder() -> URL? { dossier }
 
     private static let writeQueue = DispatchQueue(label: "catalog.cache.write", qos: .utility)
 

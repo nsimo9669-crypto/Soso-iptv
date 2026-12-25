@@ -92,11 +92,6 @@ struct SourceFormView: View {
             .padding(.top, 156)
         }
         .onAppear { prefill() }
-        .onChange(of: app.loading) { l in
-            if saved && !l && app.connected {
-                app.goHome()
-            }
-        }
         .onExitCommand { app.back() }
     }
 
@@ -172,19 +167,36 @@ struct SourceFormView: View {
         let cleanMac = mac.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
         let cleanUser = user.trimmingCharacters(in: .whitespacesAndNewlines)
         if isNew {
-            let s = Source(id: UUID().uuidString, kind: kind,
+            var s = Source(id: UUID().uuidString, kind: kind,
                            name: cleanName.isEmpty ? trimmed : cleanName,
                            url: trimmed, mac: cleanMac, user: cleanUser, pass: pass)
+            // Un lien get.php / player_api.php collé en « LIEN M3U » passe par
+            // l'API Xtream, bien plus rapide qu'un téléchargement complet de
+            // playlist (même détection que Haizer).
+            if kind == .m3u, let xt = XtreamClient.fromPlaylistURL(trimmed) {
+                s.kind = .xtream
+                s.url = xt.base
+                s.user = xt.user
+                s.pass = xt.pass
+            }
             saved = true
             app.addSource(s)
-            if !app.loading { app.goHome() }
+            // Retour immédiat à l'accueil : l'import tourne derrière, avec la
+            // barre de progression en haut de l'écran.
+            app.goHome()
         } else {
-            let s = Source(id: sourceId, kind: kind,
+            var s = Source(id: sourceId, kind: kind,
                            name: cleanName.isEmpty ? trimmed : cleanName,
                            url: trimmed, mac: cleanMac, user: cleanUser, pass: pass)
+            if kind == .m3u, let xt = XtreamClient.fromPlaylistURL(trimmed) {
+                s.kind = .xtream
+                s.url = xt.base
+                s.user = xt.user
+                s.pass = xt.pass
+            }
             saved = true
             app.updateSource(s)
-            if !app.loading { app.goHome() }
+            app.goHome()
         }
     }
 

@@ -5,37 +5,26 @@ import SwiftUI
 /// supprimer).
 struct SourcesOptionsView: View {
     @EnvironmentObject var app: AppModel
-    @FocusState private var focused: Bool
+    @State private var son: Bool = false
     @State private var sel: Int = 0
 
     private var list: [Source] { app.sources }
 
     var body: some View {
         ZStack(alignment: .topLeading) {
-            Button {
-                activate()
-            } label: {
-                ZStack(alignment: .topLeading) {
-                    Color.clear
-                        .frame(width: 1920, height: 1080)
-                        .contentShape(Rectangle())
-                    HeaderView(section: "SOURCES", title: "OPTIONS")
-                    listPanel
-                    footer
-                }
-                .frame(width: 1920, height: 1080, alignment: .topLeading)
+            Color.clear
+                .frame(width: 1920, height: 1080)
                 .contentShape(Rectangle())
-            }
-            .buttonStyle(BoutonSansEffet())
-            .focused($focused)
-            .focusEffectDisabled()
-            .onMoveCommand { dir in move(dir) }
+            HeaderView(section: "SOURCES", title: "OPTIONS")
+            listPanel
+            footer
         }
         .frame(width: 1920, height: 1080, alignment: .topLeading)
+        .navigationSonore(alternance: son, onSelect: activate,
+                          onMove: { dir in move(dir) })
         .onExitCommand { app.back() }
         .onAppear {
             clampSel()
-            DispatchQueue.main.async { focused = true }
         }
     }
 
@@ -86,6 +75,7 @@ struct SourcesOptionsView: View {
     }
 
     private func move(_ dir: MoveCommandDirection) {
+        son.toggle()
         let n = list.count
         switch dir {
         case .up: sel = max(0, sel - 1)
@@ -105,7 +95,7 @@ struct SourcesOptionsView: View {
 struct SourceMenuView: View {
     @EnvironmentObject var app: AppModel
     let sourceId: String
-    @FocusState private var focused: Bool
+    @State private var son: Bool = false
     @State private var sel: Int = 0
 
     private var source: Source? { app.sources.first(where: { $0.id == sourceId }) }
@@ -130,31 +120,20 @@ struct SourceMenuView: View {
     var body: some View {
         let acts = actions
         ZStack(alignment: .topLeading) {
-            Button {
-                activate()
-            } label: {
-                ZStack(alignment: .topLeading) {
-                    Color.clear
-                        .frame(width: 1920, height: 1080)
-                        .contentShape(Rectangle())
-                    HeaderView(section: "SOURCES", title: source.map { $0.name.isEmpty ? $0.url : $0.name } ?? "")
-                    details
-                    listPanel(acts)
-                    hint
-                }
-                .frame(width: 1920, height: 1080, alignment: .topLeading)
+            Color.clear
+                .frame(width: 1920, height: 1080)
                 .contentShape(Rectangle())
-            }
-            .buttonStyle(BoutonSansEffet())
-            .focused($focused)
-            .focusEffectDisabled()
-            .onMoveCommand { dir in move(dir, acts.count) }
+            HeaderView(section: "SOURCES", title: source.map { $0.name.isEmpty ? $0.url : $0.name } ?? "")
+            details
+            listPanel(acts)
+            hint
         }
         .frame(width: 1920, height: 1080, alignment: .topLeading)
+        .navigationSonore(alternance: son, onSelect: activate,
+                          onMove: { dir in move(dir, acts.count) })
         .onExitCommand { app.back() }
         .onAppear {
             clampSel(acts.count)
-            DispatchQueue.main.async { focused = true }
         }
         .onChange(of: actions.count) { n in clampSel(n) }
     }
@@ -224,6 +203,7 @@ struct SourceMenuView: View {
     }
 
     private func move(_ dir: MoveCommandDirection, _ count: Int) {
+        son.toggle()
         guard count > 0 else { return }
         switch dir {
         case .up: sel = max(0, sel - 1)

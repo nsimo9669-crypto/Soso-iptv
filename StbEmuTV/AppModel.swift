@@ -66,14 +66,41 @@ final class AppModel: ObservableObject {
     @Published var loadProgress: Double = 0
     @Published var loadStatus: String = ""
 
-    private var stalker: StalkerClient?
-    private var xtream: XtreamClient?
-    private var m3u: M3uClient?
+    /// Accès thread-safe aux clients : le lecteur et le préchargement les
+    /// utilisent depuis des tâches de fond pendant qu'un changement de source
+    /// peut les remplacer sur le fil principal. Sans verrou, Swift déclenche
+    /// « Simultaneous accesses » et l'application plante.
+    private let clientsLock = NSLock()
+    private var _stalker: StalkerClient?
+    private var _xtream: XtreamClient?
+    private var _m3u: M3uClient?
+    private var _demoActif = true
+    private var stalker: StalkerClient? {
+        get { clientsLock.lock(); defer { clientsLock.unlock() }; return _stalker }
+        set { clientsLock.lock(); _stalker = newValue; clientsLock.unlock() }
+    }
+    private var xtream: XtreamClient? {
+        get { clientsLock.lock(); defer { clientsLock.unlock() }; return _xtream }
+        set { clientsLock.lock(); _xtream = newValue; clientsLock.unlock() }
+    }
+    private var m3u: M3uClient? {
+        get { clientsLock.lock(); defer { clientsLock.unlock() }; return _m3u }
+        set { clientsLock.lock(); _m3u = newValue; clientsLock.unlock() }
+    }
+    private var demoActif: Bool {
+        get { clientsLock.lock(); defer { clientsLock.unlock() }; return _demoActif }
+        set { clientsLock.lock(); _demoActif = newValue; clientsLock.unlock() }
+    }
     private var epgCache: [String: [EPGProgram]] = [:]
     private var epgPending = Set<String>()
     private var epgAttempts: [String: Int] = [:]
     private var epgRetryTasks: [String: DispatchWorkItem] = [:]
-    private var loadToken = UUID()
+    private let tokenLock = NSLock()
+    private var _loadToken = UUID()
+    private var loadToken: UUID {
+        get { tokenLock.lock(); defer { tokenLock.unlock() }; return _loadToken }
+        set { tokenLock.lock(); _loadToken = newValue; tokenLock.unlock() }
+    }
     private var loadTask: Task<Void, Never>?
     private var silentRefresh = false
     private var cachePresentAtStart = false
@@ -83,6 +110,7 @@ final class AppModel: ObservableObject {
     private var channelsIndex: [String: [TVChannel]] = [:]
     private var catChannelsMemo: [String: [TVChannel]] = [:]
     private var streamCache: [String: (stream: ResolvedStream, at: Date)] = [:]
+    private let cacheLock = NSLock()
 
     // Reprise de lecture (VOD / épisodes)
     private var resumeMap: [String: Double] = [:]
@@ -250,7 +278,7 @@ final class AppModel: ObservableObject {
     }
 
     var isDemo: Bool {
-        (currentSource?.kind ?? .demo) == .demo
+        demoActif
     }
 
     func loadSources() {
@@ -368,12 +396,15 @@ final class AppModel: ObservableObject {
         stalker = nil
         xtream = nil
         m3u = nil
+        demoActif = (currentSource?.kind ?? .demo) == .demo
         epgCache = [:]
         epgPending = []
         epgAttempts = [:]
         for (_, w) in epgRetryTasks { w.cancel() }
         epgRetryTasks = [:]
+        cacheLock.lock()
         streamCache = [:]
+        cacheLock.unlock()
         tvGenres = []
         vodGenres = []
         seriesGenres = []
@@ -589,20 +620,21 @@ final class AppModel: ObservableObject {
                     self.connected = true
                     self.connectMessage = name
                 }
-                self.applyProgress(token, "Genres…", 0.06)
+                self.applyProgress(token, "Genres et LIVE…", 0.06)
 
+                // Genres et chaînes partent ensemble : le direct arrive aussi
+                // vite que le plus long des deux appels au lieu de la somme.
                 async let gTV = c.genres("tv")
                 async let gVOD = c.genres("vod")
                 async let gSER = c.genres("series")
-                let (tvG, vodG, serG) = await (gTV, gVOD, gSER)
+                async let chsTask = c.loadChannels(tvGenres: [])
+                let (tvG, vodG, serG, chs) = await (gTV, gVOD, gSER, chsTask)
                 guard self.loadToken == token else { return }
                 self.applyGenres(token, tv: tvG, vod: vodG, series: serG)
 
                 // 1) Le direct d'abord : il s'affiche tout de suite, puis films
                 // et séries arrivent en parallèle (méthode Haizer).
                 self.applyProgress(token, "LIVE…", 0.12)
-                let chs = await c.loadChannels(tvGenres: tvG)
-                guard self.loadToken == token else { return }
                 DispatchQueue.main.async {
                     guard self.loadToken == token else { return }
                     if !chs.isEmpty || self.channels.isEmpty { self.channels = chs }
@@ -618,8 +650,9 @@ final class AppModel: ObservableObject {
                 // Premier chargement (aucun cache) : on affiche les films et
                 // séries au fur et à mesure des pages reçues. Avec un cache
                 // déjà affiché : on garde le cache intact jusqu'au remplacement.
-                let streamVod = !self.cachePresentAtStart
-                let streamSeries = !self.cachePresentAtStart
+                let cacheAuDepart = self.cachePresentAtStart
+                let streamVod = !cacheAuDepart
+                let streamSeries = !cacheAuDepart
 
                 enum Piece {
                     case vod([CatalogItem])
@@ -703,26 +736,32 @@ final class AppModel: ObservableObject {
         loadTask = Task { [weak self] in
             guard let self else { return }
             self.applyProgress(token, "Connexion à la source…", 0.06)
-            async let gTV = (try? await c.liveCategories()) ?? []
-            async let gVOD = (try? await c.vodCategories()) ?? []
-            async let gSER = (try? await c.seriesCategories()) ?? []
-            let (tvG, vodG, serG) = await (gTV, gVOD, gSER)
-            guard self.loadToken == token else { return }
-            self.applyGenres(token, tv: tvG, vod: vodG, series: serG)
 
-            self.applyProgress(token, "LIVE, VOD et séries en cours…", 0.14)
+            // Catégories, LIVE, VOD et séries partent tous ensemble : l'import
+            // dure le temps de la requête la plus lente, pas de leur somme.
             enum Piece {
+                case genres(tv: [Genre], vod: [Genre], ser: [Genre])
                 case live([TVChannel])
                 case vod([CatalogItem])
                 case series([CatalogItem])
             }
             await withTaskGroup(of: Piece.self) { group in
+                group.addTask {
+                    async let gTV = (try? await c.liveCategories()) ?? []
+                    async let gVOD = (try? await c.vodCategories()) ?? []
+                    async let gSER = (try? await c.seriesCategories()) ?? []
+                    let tv = await gTV, vod = await gVOD, ser = await gSER
+                    return .genres(tv: tv, vod: vod, ser: ser)
+                }
                 group.addTask { .live((try? await c.liveStreams()) ?? []) }
                 group.addTask { .vod(await c.vodList()) }
                 group.addTask { .series(await c.seriesList()) }
                 for await piece in group {
                     if self.loadToken != token { group.cancelAll(); return }
                     switch piece {
+                    case .genres(let tv, let vod, let ser):
+                        self.applyGenres(token, tv: tv, vod: vod, series: ser)
+                        self.applyProgress(token, "LIVE, VOD et séries en cours…", 0.14)
                     case .live(let chs):
                         DispatchQueue.main.async {
                             guard self.loadToken == token else { return }
@@ -768,7 +807,24 @@ final class AppModel: ObservableObject {
             guard let self else { return }
             self.applyProgress(token, "Téléchargement de la playlist…", 0.08)
             do {
-                let content = try await c.load()
+                var dernierEnvoi = Date.distantPast
+                let content = try await c.load(progress: { partiel, fraction in
+                    let maintenant = Date()
+                    let fini = fraction >= 1
+                    guard fini || maintenant.timeIntervalSince(dernierEnvoi) > 0.2 else { return }
+                    dernierEnvoi = maintenant
+                    DispatchQueue.main.async {
+                        guard self.loadToken == token else { return }
+                        if !partiel.channels.isEmpty { self.channels = partiel.channels }
+                        if !partiel.vod.isEmpty { self.vodAll = partiel.vod }
+                        self.tvGenres = AppModel.cleanGenres(partiel.genres)
+                        self.vodGenres = AppModel.cleanGenres(partiel.vodGenres)
+                        if !self.silentRefresh {
+                            self.loadProgress = max(self.loadProgress, 0.08 + 0.86 * max(0, min(1, fraction)))
+                            self.loadStatus = "LIVE \(partiel.channels.count) · VOD \(partiel.vod.count)"
+                        }
+                    }
+                })
                 guard self.loadToken == token else { return }
                 DispatchQueue.main.async {
                     guard self.loadToken == token else { return }
@@ -1103,12 +1159,19 @@ final class AppModel: ObservableObject {
     /// 10 min pour la VOD) : le zapping et l'aperçu sont instantanés.
     func resolveStream(section: String, item: CatalogItem) async -> ResolvedStream? {
         let key = section + "|" + item.id
-        if let cached = streamCache[key] {
-            let ttl: TimeInterval = (section == "tv" || section == "live") ? 90 : 600
-            if Date().timeIntervalSince(cached.at) < ttl { return cached.stream }
+        let ttl: TimeInterval = (section == "tv" || section == "live") ? 120 : 600
+        cacheLock.lock()
+        if let cached = streamCache[key], Date().timeIntervalSince(cached.at) < ttl {
+            cacheLock.unlock()
+            return cached.stream
         }
+        cacheLock.unlock()
         let stream = await resolveStreamUncached(section: section, item: item)
-        if let s = stream { streamCache[key] = (s, Date()) }
+        if let s = stream {
+            cacheLock.lock()
+            streamCache[key] = (s, Date())
+            cacheLock.unlock()
+        }
         return stream
     }
 
@@ -1145,7 +1208,10 @@ final class AppModel: ObservableObject {
     func prefetchItems(_ items: [CatalogItem], section: String) {
         for it in items {
             let key = section + "|" + it.id
-            if streamCache[key] != nil { continue }
+            cacheLock.lock()
+            let connu = streamCache[key] != nil
+            cacheLock.unlock()
+            if connu { continue }
             Task { _ = await self.resolveStream(section: section, item: it) }
         }
     }

@@ -64,14 +64,10 @@ struct StbEmuHomeView: View {
     private let rangeesVisibles = 7
 
     @State private var actif: Int = 0
-    /// Position dans la colonne de l'onglet actif. La colonne est la SEULE
-    /// source de vérité : le contenu affiché et la tuile allumée en bas
-    /// viennent tous les deux de `actif`, ils ne peuvent donc plus se
-    /// désynchroniser.
-    @State private var selection: Int = 0
-    /// Le panneau garde lui-même le focus : les quatre flèches arrivent
-    /// directement ici, sans passer par le moteur de focus de tvOS.
-    @FocusState private var focusPrincipal: Bool
+    /// Ligne focusée, identifiée par `"<onglet>|<id>"`. C'est le moteur de
+    /// focus natif de tvOS qui déplace ce focus d'une ligne à l'autre (et
+    /// d'une colonne à l'autre) : c'est lui qui joue le son de navigation.
+    @FocusState private var focusLigne: String?
 
     /// Cache du contenu des sept colonnes. Sans lui, chaque déplacement du
     /// curseur reconstruisait les sept listes complètes (plusieurs centaines
@@ -79,7 +75,6 @@ struct StbEmuHomeView: View {
     /// principale du manque de fluidité de cet accueil.
     @State private var memoLignes: [Int: [Ligne]] = [:]
     @State private var memoCle: String = ""
-    @State private var cadence = Cadence()
     @State private var versionAffichee = ""
 
     /// Catégories du portail (Stalker) : elles ne sont pas dans AppModel,
@@ -298,63 +293,52 @@ struct StbEmuHomeView: View {
     // MARK: - Corps
 
     var body: some View {
-        // Le bouton racine est le seul élément focusable de l'écran : c'est
-        // lui qui reçoit OK (son action) et les flèches (onMoveCommand).
-        // Un simple `.onTapGesture` sur une vue `.focusable()` ne recevait OK
-        // qu'une fois sur deux ; un vrai bouton répond à tous les coups.
-        Button(action: valider) {
-            GeometryReader { geo in
-                let largeur = geo.size.width
-                let hauteur = geo.size.height
+        GeometryReader { geo in
+            let largeur = geo.size.width
+            let hauteur = geo.size.height
 
-                ZStack(alignment: .topLeading) {
-                    FondSTB().equatable()
+            ZStack(alignment: .topLeading) {
+                FondSTB().equatable()
 
-                    // Horloge (haut droite)
-                    HorlogeSTB().equatable()
-                        .padding(.trailing, 46)
-                        .frame(width: largeur, alignment: .trailing)
-                        .offset(y: 16)
+                // Horloge (haut droite)
+                HorlogeSTB().equatable()
+                    .padding(.trailing, 46)
+                    .frame(width: largeur, alignment: .trailing)
+                    .offset(y: 16)
 
-                    // Une seule colonne, celle de l'onglet actif. Plus de vue
-                    // défilante de sept colonnes : le contenu ne peut donc plus
-                    // provenir d'un autre onglet que celui du curseur. Le
-                    // carrousel du bas tourne en boucle (360°) en même temps.
-                    colonne
-                        .frame(width: colW, height: colH)
-                        .offset(x: (largeur - colW) / 2, y: colTop)
+                // Les sept colonnes sont côte à côte dans une vue défilante :
+                // le moteur de focus natif de tvOS passe de l'une à l'autre
+                // avec GAUCHE / DROITE et se déplace dans la liste avec
+                // HAUT / BAS. C'est ce déplacement du focus qui déclenche le
+                // son de navigation d'Apple.
+                colonnes
+                    .frame(width: largeur, height: colH)
+                    .offset(y: colTop)
 
-                    // Carrousel de tuiles, en bas
-                    TuilesSTB(onglets: onglets, actif: actif, largeur: largeur,
-                              tileW: tileW, tileH: tileH, tileGap: tileGap)
-                        .equatable()
-                        .offset(y: tileTop)
+                // Carrousel de tuiles, en bas
+                TuilesSTB(onglets: onglets, actif: actif, largeur: largeur,
+                          tileW: tileW, tileH: tileH, tileGap: tileGap)
+                    .equatable()
+                    .offset(y: tileTop)
 
-                    // Version (bas droite)
-                    Text(versionAffichee)
-                        .font(.system(size: 18, weight: .medium))
-                        .foregroundColor(.white.opacity(0.7))
-                        .padding(.trailing, 34)
-                        .frame(width: largeur, alignment: .trailing)
-                        .offset(y: hauteur - 32)
-                }
-                .contentShape(Rectangle())
+                // Version (bas droite)
+                Text(versionAffichee)
+                    .font(.system(size: 18, weight: .medium))
+                    .foregroundColor(.white.opacity(0.7))
+                    .padding(.trailing, 34)
+                    .frame(width: largeur, alignment: .trailing)
+                    .offset(y: hauteur - 32)
             }
+            .frame(width: largeur, height: hauteur, alignment: .topLeading)
         }
-        .buttonStyle(BoutonSansEffet())
-        .focused($focusPrincipal)
-        .focusEffectDisabled()
-        .onMoveCommand(perform: deplacer)
         .onAppear {
             rafraichirMemo()
-            bornerSelection()
             versionAffichee = calculerVersion()
-            // Le panneau prend le focus tout de suite : les flèches lui
-            // arrivent directement, sans dépendre du moteur de focus.
-            DispatchQueue.main.async { focusPrincipal = true }
-            // Le son est préparé hors du fil d'affichage : le premier appui
-            // ne l'attend pas.
-            ClickNavigateur.shared.preparer()
+            DispatchQueue.main.async {
+                if focusLigne == nil, let premiere = lignes(pour: actif).first {
+                    focusLigne = premiere.id
+                }
+            }
         }
         .task(id: settings.activeSource?.id) {
             // Catégories VOD et séries du portail Stalker.
@@ -367,144 +351,101 @@ struct StbEmuHomeView: View {
         // déplacement du curseur.
         .onChange(of: signature) { _, _ in
             rafraichirMemo()
-            bornerSelection()
+            let items = lignes(pour: actif)
+            if focusLigne == nil || !items.contains(where: { $0.id == focusLigne }) {
+                focusLigne = items.first?.id
+            }
         }
-        // On quitte l'accueil : le moteur du clic rend la sortie audio au
-        // lecteur vidéo.
-        .onDisappear { ClickNavigateur.shared.arreter() }
+        // L'onglet actif est celui de la colonne qui contient le focus : le
+        // carrousel de tuiles et la colonne défilante restent ainsi toujours
+        // sur le même onglet.
+        .onChange(of: focusLigne) { _, nouveau in
+            guard let nouveau, let barre = nouveau.firstIndex(of: "|"),
+                  let index = Int(nouveau[..<barre]) else { return }
+            if index != actif { actif = index }
+        }
     }
-
-    // Le carrousel de tuiles vit dans sa propre vue (TuilesSTB, en bas de ce
-    // fichier) pour ne pas etre reconstruit quand seule la selection bouge.
 
     // MARK: - Colonnes du contenu
 
-    // MARK: - Colonne du contenu
-
-    /// Lignes de l'onglet actif (liste déjà mise en cache).
-    private var lignesActives: [Ligne] {
-        lignes(pour: actif)
-    }
-
-    /// Fenêtre de lignes rendues : la sélection reste au centre. Comme dans le
-    /// sélecteur du direct, une fenêtre glissante coûte bien moins cher qu'un
-    /// défilement de plusieurs centaines de lignes.
-    private var fenetre: Range<Int> {
-        let total = lignesActives.count
-        guard total > rangeesVisibles else { return 0..<total }
-        let depart = min(max(0, selection - rangeesVisibles / 2), total - rangeesVisibles)
-        return depart..<(depart + rangeesVisibles)
-    }
-
-    private var colonne: some View {
-        let items = lignesActives
-        return ZStack(alignment: .top) {
-            RoundedRectangle(cornerRadius: 16)
-                .fill(LinearGradient(colors: [Color(hex: 0x1B4FB5).opacity(0.55),
-                                              Color(hex: 0x10357E).opacity(0.55)],
-                                     startPoint: .top, endPoint: .bottom))
-
-            VStack(spacing: 10) {
-                ForEach(Array(fenetre), id: \.self) { index in
-                    ligneView(items[index], selectionne: index == selection)
+    private var colonnes: some View {
+        ScrollViewReader { proxy in
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(alignment: .top, spacing: 760) {
+                    ForEach(0..<onglets.count, id: \.self) { index in
+                        colonne(pour: index)
+                            .frame(width: colW, height: colH, alignment: .top)
+                            .id("col\(index)")
+                    }
                 }
-                Spacer(minLength: 0)
+                .padding(.horizontal, (1920 - colW) / 2)
             }
-            .padding(14)
-            .frame(height: colH, alignment: .top)
-            .clipped()
-        }
-        .clipShape(RoundedRectangle(cornerRadius: 16))
-        .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color(hex: 0x82B9FF).opacity(0.35), lineWidth: 1))
-    }
-
-    // MARK: - Télécommande
-
-    /// Toutes les touches arrivent ici, le panneau gardant le focus :
-    /// HAUT / BAS parcourent la colonne de l'onglet affiché, GAUCHE / DROITE
-    /// font tourner le carrousel sur 360° (après RÉGLAGES on revient sur TV,
-    /// et après TV on retombe sur RÉGLAGES dans l'autre sens).
-    private func deplacer(_ direction: MoveCommandDirection) {
-        ClickNavigateur.shared.clic()
-        switch direction {
-        case .up:
-            guard selection > 0 else { return }
-            selection = max(0, selection - cadence.pas(direction))
-        case .down:
-            let total = lignesActives.count
-            guard selection < total - 1 else { return }
-            selection = min(total - 1, selection + cadence.pas(direction))
-        case .left:
-            changerOnglet(pas: -1)
-        case .right:
-            changerOnglet(pas: 1)
-        @unknown default:
-            return
-        }
-    }
-
-    /// Accélération quand la touche est maintenue : le premier appui avance
-    /// d'une ligne, puis deux, puis trois. Un appui isolé reste toujours
-    /// d'une seule ligne.
-    private final class Cadence {
-        private var direction: MoveCommandDirection = .up
-        private var date = Date.distantPast
-        private var pasCourant = 1
-
-        func pas(_ nouvelle: MoveCommandDirection) -> Int {
-            let maintenant = Date()
-            let ecart = maintenant.timeIntervalSince(date)
-            if nouvelle == direction, ecart < 0.18 {
-                pasCourant = min(pasCourant + 1, 3)
-            } else {
-                pasCourant = 1
+            .onChange(of: actif) { _, nouveau in
+                withAnimation(.easeOut(duration: 0.12)) {
+                    proxy.scrollTo("col\(nouveau)", anchor: .center)
+                }
             }
-            direction = nouvelle
-            date = maintenant
-            return pasCourant
         }
     }
 
-    private func changerOnglet(pas: Int) {
-        let total = onglets.count
-        guard total > 0 else { return }
-        let suivant = ((actif + pas) % total + total) % total
-        actif = suivant
-        // Nouvel onglet : on repart de sa première ligne.
-        selection = 0
-    }
-
-    private func valider() {
-        let items = lignesActives
-        guard items.indices.contains(selection) else { return }
-        guard let route = items[selection].route else { return }
-        ClickNavigateur.shared.clic()
-        onNavigate(route)
-    }
-
-    /// Les catégories arrivent en plusieurs fois : on garde toujours le
-    /// curseur dans les limites de la liste affichée.
-    private func bornerSelection() {
-        let total = lignes(pour: actif).count
-        if total <= 0 { selection = 0; return }
-        if selection > total - 1 { selection = total - 1 }
-        if selection < 0 { selection = 0 }
+    private func colonne(pour index: Int) -> some View {
+        let items = lignes(pour: index)
+        return ScrollViewReader { proxy in
+            ScrollView(.vertical, showsIndicators: false) {
+                LazyVStack(spacing: 10) {
+                    ForEach(items) { ligne in
+                        ligneBouton(ligne)
+                            .id(ligne.id)
+                    }
+                }
+                .padding(14)
+            }
+            .background(
+                RoundedRectangle(cornerRadius: 16)
+                    .fill(LinearGradient(colors: [Color(hex: 0x1B4FB5).opacity(0.55),
+                                                  Color(hex: 0x10357E).opacity(0.55)],
+                                         startPoint: .top, endPoint: .bottom))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 16)
+                    .stroke(Color(hex: 0x82B9FF).opacity(0.35), lineWidth: 1)
+            )
+            .clipShape(RoundedRectangle(cornerRadius: 16))
+            // La ligne qui prend le focus reste au centre de la colonne.
+            .onChange(of: focusLigne) { _, id in
+                guard let id, id.hasPrefix("\(index)|") else { return }
+                withAnimation(.easeOut(duration: 0.08)) {
+                    proxy.scrollTo(id, anchor: .center)
+                }
+            }
+        }
     }
 
     @ViewBuilder
-    private func ligneView(_ ligne: Ligne, selectionne: Bool) -> some View {
-        // Aucun bouton natif : c'est le panneau qui garde le focus, sinon les
-        // flèches seraient avalées par le moteur de focus de tvOS.
-        // `equatable()` : quand la sélection bouge, seules les deux lignes
-        // concernées (l'ancienne et la nouvelle) sont redessinées.
+    private func ligneBouton(_ ligne: Ligne) -> some View {
+        // Chaque ligne est un vrai Button : c'est le moteur de focus de tvOS
+        // qui la met au focus et qui émet le son de navigation. Aucun faux
+        // clic n'est joué par l'application.
         if ligne.route == nil {
             LigneSTB(ligne: ligne, estFocus: false)
                 .equatable()
                 .opacity(0.8)
         } else {
-            LigneSTB(ligne: ligne, estFocus: selectionne)
-                .equatable()
+            Button {
+                valider(ligne)
+            } label: {
+                LigneSTB(ligne: ligne, estFocus: focusLigne == ligne.id)
+                    .equatable()
+            }
+            .buttonStyle(BoutonSansEffet())
+            .focusEffectDisabled()
+            .focused($focusLigne, equals: ligne.id)
         }
+    }
+
+    private func valider(_ ligne: Ligne) {
+        guard let route = ligne.route else { return }
+        onNavigate(route)
     }
 
     /// Une ligne de la colonne. Vue séparée et Equatable : SwiftUI ne

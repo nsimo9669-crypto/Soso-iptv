@@ -17,7 +17,7 @@ struct TvView: View {
     @State private var previewTask: Task<Void, Never>? = nil
     @State private var epgTask: Task<Void, Never>? = nil
 
-    @FocusState private var focused: Bool
+    @State private var son: Bool = false
 
     enum Mode { case cats, channels }
     enum Area { case list, tools }
@@ -72,28 +72,18 @@ struct TvView: View {
 
     var body: some View {
         ZStack(alignment: .topLeading) {
-            Button {
-                activateSelected()
-            } label: {
-                ZStack(alignment: .topLeading) {
-                    Color.clear
-                        .frame(width: 1920, height: 1080)
-                        .contentShape(Rectangle())
-                    HeaderView(section: "TV", title: headerTitle)
-                    toolbar
-                    leftColumn
-                    rightPanel
-                    footer
-                }
-                .frame(width: 1920, height: 1080, alignment: .topLeading)
+            Color.clear
+                .frame(width: 1920, height: 1080)
                 .contentShape(Rectangle())
-            }
-            .buttonStyle(BoutonSansEffet())
-            .focused($focused)
-            .focusEffectDisabled()
-            .onMoveCommand { dir in move(dir) }
+            HeaderView(section: "TV", title: headerTitle)
+            toolbar
+            leftColumn
+            rightPanel
+            footer
         }
         .frame(width: 1920, height: 1080, alignment: .topLeading)
+        .navigationSonore(alternance: son, onSelect: activateSelected,
+                          onMove: { dir in move(dir) })
         .onExitCommand { goBack() }
         .sheet(isPresented: $showSearch, onDismiss: { refocus() }) {
             SearchSheet(section: "tv") { item in
@@ -105,7 +95,6 @@ struct TvView: View {
             CatchupSheet(channel: panelChannel, programs: panelPrograms)
         }
         .onAppear {
-            DispatchQueue.main.async { focused = true }
             refreshSelection()
         }
         .onDisappear {
@@ -129,7 +118,7 @@ struct TvView: View {
     }
 
     private func refocus() {
-        DispatchQueue.main.async { focused = true }
+        son.toggle()
     }
 
     /// Coupe l'aperçu : plein écran ouvert, un seul décodeur et un seul son.
@@ -408,6 +397,7 @@ struct TvView: View {
     }
 
     private func move(_ dir: MoveCommandDirection) {
+        son.toggle()
         let toolCount = tools.count
         switch dir {
         case .left:
@@ -541,16 +531,12 @@ struct PreviewPane: View {
             Color(hex: 0x061A52)
             if active {
                 VLCSurface(engine: engine)
-                if !engine.started {
-                    if let f = engine.failure {
-                        Text(f)
-                            .font(.system(size: 24, weight: .semibold))
-                            .foregroundColor(.white)
-                            .padding(18)
-                            .background(RoundedRectangle(cornerRadius: 12).fill(Color.black.opacity(0.55)))
-                    } else {
-                        ProgressView()
-                    }
+                if !engine.started, let f = engine.failure {
+                    Text(f)
+                        .font(.system(size: 24, weight: .semibold))
+                        .foregroundColor(.white)
+                        .padding(18)
+                        .background(RoundedRectangle(cornerRadius: 12).fill(Color.black.opacity(0.55)))
                 }
             } else if let ui = loadBundleImage("banner", ext: "jpg") {
                 Image(uiImage: ui).resizable().scaledToFill()

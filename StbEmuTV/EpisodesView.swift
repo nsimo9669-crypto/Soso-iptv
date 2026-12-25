@@ -3,7 +3,7 @@ import SwiftUI
 struct EpisodesView: View {
     @EnvironmentObject var app: AppModel
     @State private var sel: Int = 0
-    @FocusState private var focused: Bool
+    @State private var son: Bool = false
 
     private var item: CatalogItem? { app.episodesItem }
 
@@ -18,30 +18,19 @@ struct EpisodesView: View {
 
     var body: some View {
         ZStack(alignment: .topLeading) {
-            Button {
-                activateSelected()
-            } label: {
-                ZStack(alignment: .topLeading) {
-                    Color.clear
-                        .frame(width: 1920, height: 1080)
-                        .contentShape(Rectangle())
-                    HeaderView(section: "SERIES", title: item?.name ?? "")
-                    leftList
-                    rightInfo
-                    footer
-                }
-                .frame(width: 1920, height: 1080, alignment: .topLeading)
+            Color.clear
+                .frame(width: 1920, height: 1080)
                 .contentShape(Rectangle())
-            }
-            .buttonStyle(BoutonSansEffet())
-            .focused($focused)
-            .focusEffectDisabled()
-            .onMoveCommand { dir in move(dir) }
+            HeaderView(section: "SERIES", title: item?.name ?? "")
+            leftList
+            rightInfo
+            footer
         }
         .frame(width: 1920, height: 1080, alignment: .topLeading)
+        .navigationSonore(alternance: son, onSelect: activateSelected,
+                          onMove: { dir in move(dir) })
         .onExitCommand { app.back() }
         .onAppear {
-            DispatchQueue.main.async { focused = true }
             clampSel()
         }
         .onChange(of: rows.count) { _ in
@@ -161,6 +150,7 @@ struct EpisodesView: View {
     }
 
     private func move(_ dir: MoveCommandDirection) {
+        son.toggle()
         let count = rows.count
         guard count > 0 else { return }
         switch dir {
