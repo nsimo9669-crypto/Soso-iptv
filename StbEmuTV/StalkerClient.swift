@@ -820,13 +820,20 @@ final class StalkerClient {
                 let number = Int(num(s["season_number"])) > 0 ? Int(num(s["season_number"])) : i + 1
                 let rawEps = (s["episodes"] as? [[String: Any]]) ?? (s["series"] as? [[String: Any]]) ?? []
                 let eps: [Episode] = rawEps.enumerated().map { idx, e in
-                    let eid = str(e["id"])
                     let nm = str(e["name"])
                     let cmd = str(e["cmd"])
-                    let title = nm.isEmpty ? "Épisode \(idx + 1)" : "\(item.name) — S\(number) \(nm)"
-                    return Episode(id: eid.isEmpty ? "\(number)-\(idx)" : eid, title: title,
+                    let epNum = Int(num(e["episode_id"])) > 0 ? Int(num(e["episode_id"]))
+                        : (Int(num(e["series_number"])) > 0 ? Int(num(e["series_number"])) : idx + 1)
+                    let streamId = str(e["stream_id"])
+                    let title = nm.isEmpty ? "\(item.name) — S\(number) Épisode \(epNum)" : "\(item.name) — S\(number) \(nm)"
+                    let ident = streamId.isEmpty
+                        ? "\(item.id)-s\(number)-e\(epNum)"
+                        : "\(item.id)-s\(number)-e\(epNum)-\(streamId)"
+                    return Episode(id: ident, title: title,
                                    duration: Int(num(e["time"])) > 0 ? Int(num(e["time"])) : nil,
-                                   cmd: cmd)
+                                   cmd: cmd,
+                                   streamId: streamId.isEmpty ? nil : streamId,
+                                   numero: epNum)
                 }
                 if !eps.isEmpty { seasons.append(Season(number: number, episodes: eps)) }
             }
@@ -835,21 +842,40 @@ final class StalkerClient {
         // 2) Portails qui servent les saisons comme une liste ordonnée
         if seasons.isEmpty {
             let saisonsRows = await orderedListRows(type: "series", extra: ["movie_id": item.id, "season_id": "0", "episode_id": "0"])
+            let lignesSaison = saisonsRows.filter { ligneEstUneSaison($0) }
             if saisonsRows.count > 60 {
                 // Liste plate : la réponse contient déjà les épisodes
-                let eps = episodesFrom(saisonsRows, seriesName: item.name, season: 1)
+                let eps = episodesFrom(saisonsRows, seriesName: item.name, season: 1, seriesId: item.id)
                 if !eps.isEmpty { seasons = [Season(number: 1, episodes: eps)] }
-            } else if !saisonsRows.isEmpty {
-                for (i, s) in saisonsRows.enumerated() {
-                    let sid = str(s["id"])
-                    let number = Int(num(s["season_number"])) > 0 ? Int(num(s["season_number"])) : i + 1
-                    var rawEps: [[String: Any]] = []
-                    if !sid.isEmpty {
-                        rawEps = await orderedListRows(type: "series", extra: ["movie_id": item.id, "season_id": sid, "episode_id": "0"])
+            } else if !lignesSaison.isEmpty {
+                // Chaque ligne est une saison : season_id = son numéro. On
+                // charge les épisodes de chaque saison en parallèle (un seul
+                // aller-retour par saison, chargement rapide).
+                let cible = lignesSaison
+                let resultats = await withTaskGroup(of: (Int, [Episode]).self) { groupe in
+                    for (i, s) in cible.enumerated() {
+                        let numero = numeroSaison(s, defaut: i + 1)
+                        groupe.addTask { [self] in
+                            let rows = await orderedListRows(type: "series", extra: ["movie_id": item.id, "season_id": "\(numero)", "episode_id": "0"])
+                            // Portails qui renvoient encore les saisons : on ne
+                            // garde que les vraies lignes d'épisode.
+                            let epRows = rows.filter { !ligneEstUneSaison($0) || numeroEp($0) > 0 }
+                            let eps = episodesFrom(epRows.isEmpty ? rows : epRows,
+                                                   seriesName: item.name, season: numero, seriesId: item.id)
+                            return (numero, eps)
+                        }
                     }
-                    let eps = episodesFrom(rawEps, seriesName: item.name, season: number)
-                    if !eps.isEmpty { seasons.append(Season(number: number, episodes: eps)) }
+                    var out: [(Int, [Episode])] = []
+                    for await r in groupe { out.append(r) }
+                    return out
                 }
+                for (numero, eps) in resultats.sorted(by: { $0.0 < $1.0 }) {
+                    if !eps.isEmpty { seasons.append(Season(number: numero, episodes: eps)) }
+                }
+            } else {
+                // Dernier recours : une seule saison d'épisodes.
+                let eps = episodesFrom(saisonsRows, seriesName: item.name, season: 1, seriesId: item.id)
+                if !eps.isEmpty { seasons = [Season(number: 1, episodes: eps)] }
             }
         }
 
@@ -869,7 +895,19 @@ final class StalkerClient {
             if rows.isEmpty { break }
             var added = 0
             for e in rows {
-                let k = str(e["id"]).isEmpty ? str(e["cmd"]) : str(e["id"])
+                // Les épisodes d'une même saison partagent le même « id » (celui
+                // de la saison) : stream_id / episode_id les distinguent, sinon
+                // la pagination s'arrêtait et perdait les derniers épisodes.
+                let flux = str(e["stream_id"])
+                let epId = str(e["episode_id"])
+                let k: String
+                if !flux.isEmpty {
+                    k = "s" + flux
+                } else if !epId.isEmpty {
+                    k = str(e["id"]) + "|" + epId
+                } else {
+                    k = str(e["id"]).isEmpty ? str(e["cmd"]) : str(e["id"])
+                }
                 if k.isEmpty || seen.contains(k) { continue }
                 seen.insert(k)
                 all.append(e)
@@ -881,17 +919,44 @@ final class StalkerClient {
         return all
     }
 
-    private func episodesFrom(_ rows: [[String: Any]], seriesName: String, season: Int) -> [Episode] {
-        return rows.enumerated().compactMap { (idx, e) -> Episode? in
+    private func ligneEstUneSaison(_ e: [String: Any]) -> Bool {
+        if Int(num(e["is_season"])) == 1 { return true }
+        if Int(num(e["is_episode"])) == 1 { return false }
+        if Int(num(e["episode_id"])) == 0 { return true }
+        return false
+    }
+
+    private func numeroSaison(_ e: [String: Any], defaut: Int) -> Int {
+        let sid = Int(num(e["season_id"]))
+        if sid > 0 { return sid }
+        let sn = Int(num(e["season_number"]))
+        if sn > 0 { return sn }
+        return defaut
+    }
+
+    private func numeroEp(_ e: [String: Any]) -> Int {
+        let ep = Int(num(e["episode_id"]))
+        if ep > 0 { return ep }
+        return Int(num(e["series_number"]))
+    }
+
+    private func episodesFrom(_ rows: [[String: Any]], seriesName: String, season: Int, seriesId: String) -> [Episode] {
+        var out: [Episode] = []
+        for (idx, e) in rows.enumerated() {
             let nm = str(e["name"])
             let cmd = str(e["cmd"])
-            let eid = str(e["id"])
-            if nm.isEmpty && cmd.isEmpty { return nil }
-            let epNum = Int(num(e["series_number"])) > 0 ? Int(num(e["series_number"])) : idx + 1
-            let title = nm.isEmpty ? "\(seriesName) — S\(season) Épisode \(epNum)" : "\(seriesName) — S\(season) \(nm)"
+            if nm.isEmpty && cmd.isEmpty { continue }
+            let epNum = numeroEp(e) > 0 ? numeroEp(e) : idx + 1
+            let streamId = str(e["stream_id"])
             let duration = Int(num(e["time"])) > 0 ? Int(num(e["time"])) : nil
-            return Episode(id: eid.isEmpty ? "\(season)-\(idx)" : eid, title: title, duration: duration, cmd: cmd)
+            let title = nm.isEmpty ? "\(seriesName) — S\(season) Épisode \(epNum)" : "\(seriesName) — S\(season) \(nm)"
+            let ident = streamId.isEmpty
+                ? "\(seriesId)-s\(season)-e\(epNum)"
+                : "\(seriesId)-s\(season)-e\(epNum)-\(streamId)"
+            out.append(Episode(id: ident, title: title, duration: duration, cmd: cmd,
+                               streamId: streamId.isEmpty ? nil : streamId, numero: epNum))
         }
+        return out.sorted { ($0.numero ?? 0) < ($1.numero ?? 0) }
     }
 
     // MARK: - Résolution du lien de lecture
@@ -991,6 +1056,22 @@ final class StalkerClient {
             }
         }
 
+        // Portails « PremiumProxy » (et similaires) : create_link en type vod
+        // accepte la cmd de la saison et renvoie un lien de flux ; on remplace
+        // le numéro de flux par celui de l'épisode demandé (stream_id).
+        if type == "series", let cmdForm = forms.first {
+            let reply = await askLink(action: "create_link", cmd: cmdForm, id: "", type: "vod")
+            if !reply.url.isEmpty {
+                return ResolvedStream(url: adapteFluxEpisode(reply.url, streamId: item.streamId), headers: headers)
+            }
+            if !reply.id.isEmpty {
+                let second = await askLink(action: "get_link", cmd: "", id: reply.id, type: "vod")
+                if !second.url.isEmpty {
+                    return ResolvedStream(url: adapteFluxEpisode(second.url, streamId: item.streamId), headers: headers)
+                }
+            }
+        }
+
         if type == "itv", let direct = StreamAddress.normalize(clean) {
             return ResolvedStream(url: direct, headers: headers)
         }
@@ -998,5 +1079,23 @@ final class StalkerClient {
             return ResolvedStream(url: direct, headers: headers)
         }
         return nil
+    }
+
+    /// Remplace le nom du fichier de flux (« 9715.mkv ») par le stream_id de
+    /// l'épisode dans le même dossier, en gardant le play_token de l'URL.
+    private func adapteFluxEpisode(_ url: String, streamId: String?) -> String {
+        guard let sid = streamId, !sid.isEmpty, var comps = URLComponents(string: url) else { return url }
+        var chemin = comps.path
+        guard let dernier = chemin.split(separator: "/").last.map(String.init), !dernier.isEmpty else { return url }
+        guard let premier = dernier.unicodeScalars.first,
+              CharacterSet.decimalDigits.contains(premier) else { return url }
+        let ext: String = {
+            if let point = dernier.firstIndex(of: ".") { return String(dernier[point...]) }
+            return ""
+        }()
+        let prefixe = String(chemin.dropLast(dernier.count))
+        chemin = prefixe + sid + ext
+        comps.path = chemin
+        return comps.url?.absoluteString ?? url
     }
 }

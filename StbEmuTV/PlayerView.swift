@@ -1025,7 +1025,7 @@ struct PlayerView: View {
         let ep = suivant.ref.episode
         var p = PlayItem(title: ep.title, subtitle: item.seriesName, isLive: false,
                          section: "series",
-                         item: CatalogItem(id: ep.id, name: ep.title, cmd: ep.cmd))
+                         item: CatalogItem(id: ep.id, name: ep.title, cmd: ep.cmd, streamId: ep.streamId))
         p.seriesName = item.seriesName
         p.episodes = item.episodes
         p.episodeIndex = suivant.index

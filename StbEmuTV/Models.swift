@@ -28,6 +28,10 @@ struct Episode: Identifiable, Hashable, Codable {
     let title: String
     let duration: Int?
     let cmd: String
+    /// Identifiant du flux côté portail (stream_id) et numéro d'épisode :
+    /// servent à construire un lien de lecture par épisode.
+    var streamId: String? = nil
+    var numero: Int? = nil
 }
 
 struct Season: Identifiable, Hashable, Codable {
@@ -55,6 +59,8 @@ struct CatalogItem: Identifiable, Hashable, Codable {
     var provider: String = ""
     /// Date d'ajout au catalogue (secondes Unix), quand le portail la donne.
     var added: Int? = nil
+    /// Flux précis à lire (épisode de série) quand le portail en distingue.
+    var streamId: String? = nil
 
     var badge: String { badges.first ?? "" }
 }

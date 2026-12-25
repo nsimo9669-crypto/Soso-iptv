@@ -1,9 +1,12 @@
 import SwiftUI
 
 /// Recherche globale : un seul champ pour les chaînes, les films et les séries.
+/// Les lignes de résultat sont des boutons focusables avec un curseur visible
+/// (blanc, liseré doré) pour savoir ce qu'on sélectionne avant d'appuyer sur OK.
 struct GlobalSearchView: View {
     @EnvironmentObject var app: AppModel
     @State private var query: String = ""
+    @FocusState private var focusId: String?
 
     var body: some View {
         ZStack(alignment: .topLeading) {
@@ -18,19 +21,19 @@ struct GlobalSearchView: View {
                         if !app.rechercheChaines.isEmpty {
                             titreSection("CHAÎNES TV (\(app.rechercheChaines.count))")
                             ForEach(app.rechercheChaines) { it in
-                                ligne(it, badge: "TV") { ouvrirChaine(it) }
+                                ligne(it, badge: "TV", cle: "tv-\(it.id)") { ouvrirChaine(it) }
                             }
                         }
                         if !app.rechercheVod.isEmpty {
                             titreSection("FILMS (\(app.rechercheVod.count))")
                             ForEach(app.rechercheVod) { it in
-                                ligne(it, badge: "FILM") { app.playVod(it) }
+                                ligne(it, badge: "FILM", cle: "vod-\(it.id)") { app.playVod(it) }
                             }
                         }
                         if !app.rechercheSeries.isEmpty {
                             titreSection("SÉRIES (\(app.rechercheSeries.count))")
                             ForEach(app.rechercheSeries) { it in
-                                ligne(it, badge: "SÉRIE") { app.openEpisodes(it) }
+                                ligne(it, badge: "SÉRIE", cle: "serie-\(it.id)") { app.openEpisodes(it) }
                             }
                         }
                         if !query.isEmpty && app.rechercheChaines.isEmpty
@@ -42,7 +45,7 @@ struct GlobalSearchView: View {
                     }
                     .padding(.bottom, 40)
                 }
-                .frame(width: 1150, height: 700, alignment: .topLeading)
+                .frame(width: 1150, height: 660, alignment: .topLeading)
                 Text("▲▼ résultats   ·   OK ouvrir   ·   Échap retour")
                     .font(.system(size: 19.5, weight: .semibold))
                     .foregroundColor(Color(hex: 0xB9CDF5))
@@ -74,37 +77,49 @@ struct GlobalSearchView: View {
             .foregroundColor(Color(hex: 0x7CE0FF))
     }
 
-    private func ligne(_ it: CatalogItem, badge: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
+    private func ligne(_ it: CatalogItem, badge: String, cle: String, action: @escaping () -> Void) -> some View {
+        let choisi = focusId == cle
+        let texte = choisi ? Color(hex: 0x0A2A6B) : Color.white
+        let badgeFond = choisi ? Color(hex: 0x1E63E8) : Color(hex: 0x38BDF8)
+        return Button(action: action) {
             HStack(spacing: 16) {
                 Text(badge)
                     .font(.system(size: 15, weight: .heavy))
-                    .foregroundColor(Color(hex: 0x0A2A6B))
+                    .foregroundColor(choisi ? Color.white : Color(hex: 0x0A2A6B))
                     .padding(.horizontal, 10)
                     .padding(.vertical, 5)
                     .frame(width: 84, alignment: .center)
-                    .background(Capsule().fill(Color(hex: 0x38BDF8)))
+                    .background(Capsule().fill(badgeFond))
                 Text(it.name)
-                    .font(.system(size: 24, weight: .semibold))
-                    .foregroundColor(.white)
+                    .font(.system(size: 24, weight: choisi ? .bold : .semibold))
+                    .foregroundColor(texte)
                     .lineLimit(1)
                 Spacer(minLength: 0)
                 if let y = it.year {
                     Text(String(y))
                         .font(.system(size: 19, weight: .semibold))
-                        .foregroundColor(.white.opacity(0.7))
+                        .foregroundColor(choisi ? Color(hex: 0x0A2A6B).opacity(0.75) : Color.white.opacity(0.7))
                 }
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 20, weight: .bold))
+                    .foregroundColor(choisi ? Color(hex: 0x0A2A6B).opacity(0.7) : Color.white.opacity(0.35))
             }
             .padding(.horizontal, 18)
             .frame(width: 1100, height: 72)
             .background(
                 RoundedRectangle(cornerRadius: 9).fill(
-                    LinearGradient(colors: [Color(hex: 0x1E63E8), Color(hex: 0x123EA8)],
+                    LinearGradient(colors: choisi
+                                   ? [Color.white, Color(hex: 0xEEF4FF)]
+                                   : [Color(hex: 0x1E63E8), Color(hex: 0x123EA8)],
                                    startPoint: .leading, endPoint: .trailing))
             )
-            .overlay(RoundedRectangle(cornerRadius: 9).stroke(Color(hex: 0x82B9FF, alpha: 0.25), lineWidth: 1.5))
+            .overlay(RoundedRectangle(cornerRadius: 9)
+                .stroke(choisi ? Color(hex: 0xFFD700) : Color(hex: 0x82B9FF, alpha: 0.25),
+                        lineWidth: choisi ? 4 : 1.5))
+            .scaleEffect(choisi ? 1.015 : 1.0)
         }
         .buttonStyle(BoutonSansEffet())
+        .focused($focusId, equals: cle)
     }
 
     private func ouvrirChaine(_ it: CatalogItem) {

@@ -58,6 +58,8 @@ final class AppModel: ObservableObject {
     @Published var detail: CatalogItem? = nil
     @Published var episodesItem: CatalogItem? = nil
     @Published var searchResults: [CatalogItem] = []
+    /// Saisons/épisodes déjà chargés par série : rouvrir une série est instantané.
+    private var seriesMemo: [String: CatalogItem] = [:]
 
     // Lecture
     @Published var player: PlayItem? = nil
@@ -522,6 +524,7 @@ final class AppModel: ObservableObject {
         gridTitle = ""
         detail = nil
         episodesItem = nil
+        seriesMemo = [:]
         searchResults = []
         connected = true
         connectMessage = ""
@@ -1642,6 +1645,12 @@ final class AppModel: ObservableObject {
     // MARK: - Séries
 
     func openEpisodes(_ item: CatalogItem) {
+        // Déjà chargée une fois : affichage immédiat, sans attendre le portail.
+        if let memo = seriesMemo[item.id], !memo.seasons.isEmpty {
+            episodesItem = memo
+            go(.episodes(itemId: item.id))
+            return
+        }
         episodesItem = item
         go(.episodes(itemId: item.id))
         let token = loadToken
@@ -1650,6 +1659,7 @@ final class AppModel: ObservableObject {
                 let d = await st.seriesInfo(item)
                 DispatchQueue.main.async {
                     guard self.loadToken == token else { return }
+                    if !d.seasons.isEmpty { self.seriesMemo[item.id] = d }
                     if self.episodesItem?.id == item.id { self.episodesItem = d }
                 }
             }
@@ -1658,6 +1668,7 @@ final class AppModel: ObservableObject {
                 let d = await xt.seriesInfo(item)
                 DispatchQueue.main.async {
                     guard self.loadToken == token else { return }
+                    if !d.seasons.isEmpty { self.seriesMemo[item.id] = d }
                     if self.episodesItem?.id == item.id { self.episodesItem = d }
                 }
             }
@@ -2030,7 +2041,7 @@ final class AppModel: ObservableObject {
     }
 
     func playEpisode(_ ep: Episode, seriesName: String, saison: Int = 0, numero: Int = 0) {
-        let item = CatalogItem(id: ep.id, name: ep.title, cmd: ep.cmd)
+        let item = CatalogItem(id: ep.id, name: ep.title, cmd: ep.cmd, streamId: ep.streamId)
         var p = PlayItem(title: ep.title, subtitle: seriesName, isLive: false, section: "series", item: item)
         p.seriesName = seriesName
         let flat = episodesPlats()
