@@ -8,6 +8,9 @@ struct HomeView: View {
     @State private var sidebar: Bool = false
     @State private var sideIdx: Int = 0
     @State private var accelerateur = Accelerateur()
+    /// Anti-rebond des changements d'onglet : un balayage du trackpad peut
+    /// produire deux mouvements d'affilée, ce qui sautait un onglet.
+    @State private var dernierChangementOnglet = Date.distantPast
 
     private var rows: [HomeRow] { app.homeRows() }
 
@@ -214,6 +217,9 @@ struct HomeView: View {
     }
 
     private func switchSection(_ dir: Int) {
+        let maintenant = Date()
+        guard maintenant.timeIntervalSince(dernierChangementOnglet) > 0.35 else { return }
+        dernierChangementOnglet = maintenant
         let list = AppModel.sections
         guard let i = list.firstIndex(of: app.section) else { return }
         let n = (i + dir + list.count) % list.count
