@@ -530,6 +530,8 @@ final class VLCEngine: NSObject, ObservableObject, VLCMediaPlayerDelegate {
                 started = true
                 isBuffering = false
                 failure = nil
+                dernierMs = -1
+                dernierProgres = Date()
                 watchdog?.invalidate(); watchdog = nil
             } else if failure != nil {
                 failure = nil
@@ -601,6 +603,8 @@ final class VLCEngine: NSObject, ObservableObject, VLCMediaPlayerDelegate {
                 self.started = true
                 self.isBuffering = false
                 self.failure = nil
+                self.dernierMs = -1
+                self.dernierProgres = Date()
                 self.applyTracksOnce()
             }
         }
@@ -626,6 +630,8 @@ final class VLCEngine: NSObject, ObservableObject, VLCMediaPlayerDelegate {
                 if !self.started {
                     self.started = true
                     self.failure = nil
+                    self.dernierMs = -1
+                    self.dernierProgres = Date()
                     self.watchdog?.invalidate(); self.watchdog = nil
                 }
                 self.activateAudioSession()
