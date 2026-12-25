@@ -592,8 +592,8 @@ final class StalkerClient {
             let cmd = str(e["cmd"])
             let eid = str(e["id"])
             if nm.isEmpty && cmd.isEmpty { return nil }
-            let num = Int(num(e["series_number"])) > 0 ? Int(num(e["series_number"])) : idx + 1
-            let title = nm.isEmpty ? "\(seriesName) — S\(season) Épisode \(num)" : "\(seriesName) — S\(season) \(nm)"
+            let epNum = Int(num(e["series_number"])) > 0 ? Int(num(e["series_number"])) : idx + 1
+            let title = nm.isEmpty ? "\(seriesName) — S\(season) Épisode \(epNum)" : "\(seriesName) — S\(season) \(nm)"
             let duration = Int(num(e["time"])) > 0 ? Int(num(e["time"])) : nil
             return Episode(id: eid.isEmpty ? "\(season)-\(idx)" : eid, title: title, duration: duration, cmd: cmd)
         }
