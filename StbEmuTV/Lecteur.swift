@@ -16,7 +16,7 @@ struct CapacitesLecture {
     static func detecter() -> CapacitesLecture {
         // Codec AV1 ('av01') : décodage matériel seulement sur les Apple TV
         // récentes ; sinon AVPlayer bascule sur HEVC/H.264 ou libVLC.
-        let av1 = VTIsHardwareDecodeSupported(CMVideoCodecType(rawValue: 0x61763031))
+        let av1 = VTIsHardwareDecodeSupported(CMVideoCodecType(0x61763031))
         let hdr = AVPlayer.eligibleForHDRPlayback
         return CapacitesLecture(hevc: true, av1: av1, hdr: hdr, resolution: "Jusqu'à 4K 60 i/s")
     }
@@ -283,7 +283,7 @@ final class Lecteur: NSObject, ObservableObject {
                 AudioSessionSetup.configure()
             }
             if !avPistesChargees { chargerPistesAV() }
-        } else if statut == .waitingToPlayAtSpecifiedBitrate {
+        } else if statut != .paused {
             if !started { isBuffering = true }
         }
 
@@ -317,7 +317,8 @@ final class Lecteur: NSObject, ObservableObject {
                 guard let self, self.utiliseAV else { return }
                 self.avGroupeAudio = gAudio
                 self.avOptionsAudio = gAudio?.options ?? []
-                let selAudio = item.currentMediaSelection.selectedMediaOption(in: gAudio)
+                var selAudio: AVMediaSelectionOption? = nil
+                if let gAudio { selAudio = item.currentMediaSelection.selectedMediaOption(in: gAudio) }
                 self.audioTrackName = selAudio?.displayName ?? self.avOptionsAudio.first?.displayName ?? ""
                 self.avGroupeSousTitres = gTexte
                 self.avOptionsSousTitres = gTexte?.options ?? []
