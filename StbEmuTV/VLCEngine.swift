@@ -49,6 +49,7 @@ final class VLCEngine: NSObject, ObservableObject, VLCMediaPlayerDelegate {
     var resolveFresh: (() async -> ResolvedStream?)?
     private var relanceTask: Task<Void, Never>?
     private var enRelance = false
+    private var secoursEpuise = false
     private var dernierMs: Double = -1
     private var dernierProgres = Date()
     private var dernierEssai = Date()
@@ -119,6 +120,7 @@ final class VLCEngine: NSObject, ObservableObject, VLCMediaPlayerDelegate {
     /// Ouvre un flux demandé par l'application (zapping, lecture, réglage).
     func open(url: String, headers: [String: String], live: Bool, settings: AppSettings = AppSettings()) {
         annulerRelance()
+        secoursEpuise = false
         preparer(url: url, headers: headers, live: live, settings: settings)
     }
 
@@ -252,13 +254,17 @@ final class VLCEngine: NSObject, ObservableObject, VLCMediaPlayerDelegate {
     /// frais et on rouvre le flux. La nouvelle chaîne démarre sur le lecteur
     /// caché : l'image en place ne bouge pas pendant les essais.
     private func declencherRelance() {
-        guard relanceTask == nil else { return }
+        guard relanceTask == nil, !secoursEpuise else { return }
         enRelance = true
         let chercher = resolveFresh
         let urlBase = lastURL
         let headersBase = lastHeaders
         relanceTask = Task { [weak self] in
-            while !Task.isCancelled {
+            var reprise = false
+            // Secours automatique borné : 4 essais (lien frais puis versions
+            // suivantes de la même chaîne), jamais de boucle infinie.
+            for _ in 0..<4 {
+                if Task.isCancelled { break }
                 var url = urlBase
                 var headers = headersBase
                 if let chercher, let s = await chercher() {
@@ -270,9 +276,8 @@ final class VLCEngine: NSObject, ObservableObject, VLCMediaPlayerDelegate {
                     guard let self else { return }
                     self.preparer(url: url, headers: headers, live: self.lastLive, settings: self.lastSettings)
                 }
-                // Attente de l'image : ~7 s par tentative, puis on recommence.
-                var reprise = false
-                for _ in 0..<14 {
+                // Attente de l'image : 8 s par tentative.
+                for _ in 0..<16 {
                     try? await Task.sleep(nanoseconds: 500_000_000)
                     if Task.isCancelled { break }
                     let ok = await MainActor.run { () -> Bool in
@@ -288,6 +293,14 @@ final class VLCEngine: NSObject, ObservableObject, VLCMediaPlayerDelegate {
                 guard let self else { return }
                 self.enRelance = false
                 self.relanceTask = nil
+                if !reprise && !Task.isCancelled {
+                    self.secoursEpuise = true
+                    self.enAttente = nil
+                    self.started = false
+                    self.isPlaying = false
+                    self.isBuffering = false
+                    self.failure = "Chaîne indisponible pour le moment."
+                }
             }
         }
     }
@@ -547,11 +560,11 @@ final class VLCEngine: NSObject, ObservableObject, VLCMediaPlayerDelegate {
     /// Chaîne figée (image fixe, plus de son) ou flux qui n'a jamais démarré :
     /// on relance sans fin jusqu'à ce que ça reparte.
     private func verifierGel() {
-        guard enAttente == nil, !enRelance else { return }
+        guard enAttente == nil, !enRelance, !secoursEpuise else { return }
         if lastLive, started {
             if p_estEnPause() {
                 dernierProgres = Date()
-            } else if Date().timeIntervalSince(dernierProgres) >= 6 {
+            } else if Date().timeIntervalSince(dernierProgres) >= 8 {
                 dernierProgres = Date()
                 dernierMs = -1
                 declencherRelance()

@@ -1,5 +1,24 @@
 import SwiftUI
 
+/// Variantes d'une même chaîne (même nom dans le bouquet) : le secours
+/// automatique les essaie l'une après l'autre quand le flux échoue ou gèle.
+private final class VariantesChaine {
+    private var items: [PlayerChannel] = []
+    private var index = 0
+
+    func definir(courante: PlayerChannel, autres: [PlayerChannel]) {
+        items = [courante] + autres
+        index = 0
+    }
+
+    func suivante() -> PlayerChannel? {
+        guard !items.isEmpty else { return nil }
+        let c = items[index % items.count]
+        index += 1
+        return c
+    }
+}
+
 struct PlayerView: View {
     @EnvironmentObject var app: AppModel
     let item: PlayItem
@@ -16,6 +35,8 @@ struct PlayerView: View {
     @State private var saveTask: Task<Void, Never>? = nil
     @State private var menuSel: Int = -1
     @State private var requestId = UUID()
+    @State private var variantes = VariantesChaine()
+    @State private var essaisResolution: Int = 0
     @State private var pendingResume: Double? = nil
     @State private var son: Bool = false
     /// Choix de reprise pour un film / un épisode : rien ne démarre avant.
@@ -678,6 +699,9 @@ struct PlayerView: View {
         requestId = req
         let payload = CatalogItem(id: ch.id, name: ch.title, cmd: ch.cmd)
         let section = ch.section
+        let titreNorm = AppModel.normaliserTitre(ch.title)
+        let autres = channels.filter { $0.id != ch.id && AppModel.normaliserTitre($0.title) == titreNorm }
+        variantes.definir(courante: ch, autres: Array(autres.prefix(3)))
         // L'ancienne chaîne continue jusqu'à ce que le nouveau flux soit prêt :
         // aucun message de chargement ne s'affiche pendant le passage.
         Task {
@@ -685,14 +709,21 @@ struct PlayerView: View {
             DispatchQueue.main.async {
                 guard requested == self.idx, self.requestId == req else { return }
                 guard let s = stream else {
+                    self.essaisResolution += 1
+                    if self.essaisResolution > 4 {
+                        // Secours borné : après 4 essais on arrête (pas de boucle).
+                        self.loading = false
+                        self.engine.stop()
+                        self.errorMsg = "Chaîne indisponible pour le moment : " + ch.title
+                        return
+                    }
                     self.loading = false
                     self.engine.stop()
                     self.errorMsg = "Chaîne indisponible pour l'instant : " + ch.title
-                    // On réessaie sans fin : la chaîne partira dès que le
-                    // portail répondra.
                     self.relancerPlusTard(2.5, req)
                     return
                 }
+                self.essaisResolution = 0
                 self.engine.open(url: s.url, headers: s.headers, live: true, settings: self.app.settings)
                 self.armTimeout(req)
                 self.prefetchNeighbours()
@@ -737,7 +768,8 @@ struct PlayerView: View {
         }
     }
 
-    /// Lien frais pour la relance du moteur (jamais le cache).
+    /// Lien frais pour le secours automatique (jamais le cache) : d'abord la
+    /// chaîne demandée, puis la version suivante de la même chaîne.
     private func resoudreFrais() async -> ResolvedStream? {
         if channels.isEmpty {
             if let direct = item.directURL {
@@ -748,8 +780,7 @@ struct PlayerView: View {
             }
             return nil
         }
-        guard idx >= 0, idx < channels.count else { return nil }
-        let ch = channels[idx]
+        guard let ch = variantes.suivante() else { return nil }
         let payload = CatalogItem(id: ch.id, name: ch.title, cmd: ch.cmd)
         return await app.resolveStream(section: ch.section, item: payload, force: true)
     }

@@ -37,7 +37,12 @@ final class AppModel: ObservableObject {
     @Published var tvGenres: [Genre] = [] { didSet { invalidateBouquetCaches() } }
     @Published var vodGenres: [Genre] = [] { didSet { invalidateBouquetCaches() } }
     @Published var seriesGenres: [Genre] = [] { didSet { invalidateBouquetCaches() } }
-    @Published var channels: [TVChannel] = [] { didSet { invalidateChannelCaches() } }
+    @Published var channels: [TVChannel] = [] {
+        didSet {
+            invalidateChannelCaches()
+            repriseDerniereChaineApresChargement()
+        }
+    }
     @Published var vodAll: [CatalogItem] = []
     @Published var seriesAll: [CatalogItem] = []
 
@@ -932,7 +937,7 @@ final class AppModel: ObservableObject {
 
     /// Normalise un titre de bouquet pour la comparaison : minuscules, sans
     /// accents, sans diacritiques arabes, tatweel ni variantes de lettres.
-    private static func normaliserTitre(_ titre: String) -> String {
+    static func normaliserTitre(_ titre: String) -> String {
         var t = titre.lowercased().folding(options: [.diacriticInsensitive], locale: Locale(identifier: "fr_FR"))
         for c in ["\u{0640}", "\u{064B}", "\u{064C}", "\u{064D}", "\u{064E}", "\u{064F}", "\u{0650}", "\u{0651}", "\u{0652}", "\u{0670}"] {
             t = t.replacingOccurrences(of: c, with: "")
@@ -1199,6 +1204,9 @@ final class AppModel: ObservableObject {
             HomeRow(id: "fav", title: "FAVORITE", isCat: false),
             HomeRow(id: "*", title: "ALL", isCat: false),
         ]
+        if !Habitudes.shared.suggestions(max: 1).isEmpty {
+            rows.append(HomeRow(id: "@habitudes", title: "EN CE MOMENT", isCat: false))
+        }
         for g in visibleCatGenres("live") {
             rows.append(HomeRow(id: g.id, title: g.title, isCat: true))
         }
@@ -1226,6 +1234,12 @@ final class AppModel: ObservableObject {
             let ids = idsCategoriesAutorisees("live")
             let base = catId == "fav" ? channels.filter { favTV.contains($0.id) } : channels
             out = (settings.countryFilter == "all" || ids.isEmpty) ? base : base.filter { ids.contains($0.genreId) }
+        } else if catId == "@habitudes" {
+            let ids = idsCategoriesAutorisees("live")
+            let ordre = Dictionary(uniqueKeysWithValues: Habitudes.shared.suggestions(max: 10).enumerated().map { ($0.element, $0.offset) })
+            out = channels.filter { ordre[$0.id] != nil }
+            if settings.countryFilter != "all", !ids.isEmpty { out = out.filter { ids.contains($0.genreId) } }
+            out.sort { (ordre[$0.id] ?? 0) < (ordre[$1.id] ?? 0) }
         } else {
             out = channelsIndex[catId] ?? []
         }
@@ -1635,7 +1649,7 @@ final class AppModel: ObservableObject {
         if section == "tv" || section == "live" {
             let ids = idsCategoriesAutorisees("live")
             let base = (settings.countryFilter == "all" || ids.isEmpty) ? channels : channels.filter { ids.contains($0.genreId) }
-            let res = base.filter { $0.name.lowercased().contains(q) }.prefix(80)
+            let res = base.filter { rechercheCorrespond($0.name, query) }.prefix(80)
             searchResults = res.map { CatalogItem(id: $0.id, name: $0.name, cmd: $0.cmd) }
             return
         }
@@ -1668,7 +1682,7 @@ final class AppModel: ObservableObject {
         }
         let ids = idsCategoriesAutorisees(section)
         let base = (settings.countryFilter == "all" || ids.isEmpty) ? all : all.filter { ids.contains($0.provider) }
-        searchResults = Array(base.filter { $0.name.lowercased().contains(q) }.prefix(80))
+        searchResults = Array(base.filter { rechercheCorrespond($0.name, query) }.prefix(80))
     }
 
     // MARK: - Lecture
@@ -1771,8 +1785,86 @@ final class AppModel: ObservableObject {
             if let n = c.epgNow { s = epgClock(n.start) + " · " + n.title }
             return PlayerChannel(id: c.id, title: c.name, subtitle: s, section: "tv", cmd: c.cmd)
         }
+        Habitudes.shared.noter(chaine: ch.id)
+        memoLiveRows = nil
+        UserDefaults.standard.set(ch.id, forKey: "derniere.chaine.id")
         player = PlayItem(title: ch.name, subtitle: sub, isLive: true, section: "tv",
                           channels: chans, startIndex: index)
+    }
+
+    // MARK: - Reprise de la dernière chaîne au démarrage
+
+    private var repriseFaite = false
+
+    /// Au lancement, rouvre la dernière chaîne regardée dès que le catalogue
+    /// (cache ou portail) la contient. Une seule fois par lancement.
+    private func repriseDerniereChaineApresChargement() {
+        guard !repriseFaite, player == nil, route == .home, !channels.isEmpty else { return }
+        guard let id = UserDefaults.standard.string(forKey: "derniere.chaine.id"),
+              !id.isEmpty, channels.contains(where: { $0.id == id }) else { return }
+        repriseFaite = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.player == nil, self.route == .home else { return }
+            guard let ch = self.channels.first(where: { $0.id == id }) else { return }
+            let list = self.channelsFor(ch.genreId)
+            if let i = list.firstIndex(where: { $0.id == id }) {
+                self.playChannel(list, index: i)
+            } else {
+                self.playChannel([ch], index: 0)
+            }
+        }
+    }
+
+    // MARK: - Recherche tolérante (accents, fautes, français et arabe)
+
+    /// Vrai si le nom correspond à la requête : accents et diacritiques
+    /// ignorés, majuscules ignorées, petites fautes de frappe tolérées
+    /// (1 lettre pour un mot de 4 à 7 lettres, 2 à partir de 8).
+    func rechercheCorrespond(_ nom: String, _ requete: String) -> Bool {
+        let q = AppModel.normaliserTitre(requete).trimmingCharacters(in: .whitespacesAndNewlines)
+        if q.isEmpty { return true }
+        let n = AppModel.normaliserTitre(nom)
+        if n.contains(q) { return true }
+        let motsNom = n.components(separatedBy: CharacterSet.alphanumerics.inverted).filter { !$0.isEmpty }
+        let motsQ = q.components(separatedBy: CharacterSet.alphanumerics.inverted).filter { !$0.isEmpty }
+        guard !motsQ.isEmpty else { return false }
+        for mq in motsQ {
+            var trouve = false
+            for mn in motsNom {
+                if mn.contains(mq) { trouve = true; break }
+                if mq.count >= 3, mq.contains(mn) { trouve = true; break }
+                let tol = mq.count >= 8 ? 2 : (mq.count >= 4 ? 1 : 0)
+                if tol > 0, abs(mn.count - mq.count) <= tol,
+                   AppModel.distanceEdition(mn, mq, max: tol) <= tol {
+                    trouve = true
+                    break
+                }
+            }
+            if !trouve { return false }
+        }
+        return true
+    }
+
+    /// Distance d'édition bornée (Levenshtein) : au-delà de `max`, renvoie
+    /// `max + 1` tout de suite.
+    static func distanceEdition(_ a: String, _ b: String, max: Int) -> Int {
+        let x = Array(a), y = Array(b)
+        if x.isEmpty { return min(y.count, max + 1) }
+        if y.isEmpty { return min(x.count, max + 1) }
+        var prev = Array(0...y.count)
+        var cur = [Int](repeating: 0, count: y.count + 1)
+        for i in 1...x.count {
+            cur[0] = i
+            var mini = cur[0]
+            for j in 1...y.count {
+                let cout = x[i - 1] == y[j - 1] ? 0 : 1
+                cur[j] = min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + cout)
+                mini = min(mini, cur[j])
+            }
+            if mini > max { return max + 1 }
+            swap(&prev, &cur)
+        }
+        return prev[y.count]
     }
 
     func playVod(_ item: CatalogItem) {

@@ -72,6 +72,7 @@ final class Lecteur: NSObject, ObservableObject {
     private var dernierProgres = Date()
     private var relanceTask: Task<Void, Never>?
     private var enRelance = false
+    private var secoursEpuise = false
     private var pont: Set<AnyCancellable> = []
 
     override init() {
@@ -167,6 +168,7 @@ final class Lecteur: NSObject, ObservableObject {
 
     func open(url: String, headers: [String: String], live: Bool, settings: AppSettings = AppSettings()) {
         annulerRelance()
+        secoursEpuise = false
         let propre = StreamAddress.normalize(url) ?? url
         avLien = propre
         avEnTetes = headers
@@ -195,7 +197,22 @@ final class Lecteur: NSObject, ObservableObject {
         avPlayer.pause()
         let asset = AVURLAsset(url: address, options: ["AVURLAssetHTTPHeaderFieldsKey": headers])
         let item = AVPlayerItem(asset: asset)
-        item.preferredForwardBufferDuration = live ? 3 : 5
+        // Tampon selon le réglage (ULTRA RAPIDE / ÉQUILIBRÉ / ANTI-FREEZE) :
+        // petit tampon = démarrage immédiat, grand tampon = moins de coupures.
+        if live {
+            switch settings.buffer {
+            case "fast": item.preferredForwardBufferDuration = 1.5
+            case "antifreeze": item.preferredForwardBufferDuration = 6
+            default: item.preferredForwardBufferDuration = 3
+            }
+        } else {
+            switch settings.buffer {
+            case "fast": item.preferredForwardBufferDuration = 3
+            case "antifreeze": item.preferredForwardBufferDuration = 8
+            default: item.preferredForwardBufferDuration = 5
+            }
+        }
+        avPlayer.automaticallyWaitsToMinimizeStalling = settings.buffer != "fast"
         avPlayer.replaceCurrentItem(with: item)
         avDebut = Date()
         avPistesChargees = false
@@ -288,17 +305,17 @@ final class Lecteur: NSObject, ObservableObject {
         }
 
         // Repli automatique : AVPlayer n'a pas démarré (statut en échec ou
-        // toujours rien au bout de 10 s) → libVLC prend le relais.
-        if !started, !enRelance {
+        // toujours rien au bout de 8 s) → libVLC prend le relais.
+        if !started, !enRelance, !secoursEpuise {
             let echoue = avPlayer.currentItem?.status == .failed
-            if echoue || Date().timeIntervalSince(avDebut) >= 10 {
+            if echoue || Date().timeIntervalSince(avDebut) >= 8 {
                 basculerSurVLC(url: avLien, headers: avEnTetes, live: avLive, settings: avSettings)
                 return
             }
         }
-        // Gel du direct : même détection que le moteur libVLC (~6 s sans image).
-        if started, avLive, statut != .paused, !enRelance,
-           Date().timeIntervalSince(dernierProgres) >= 6 {
+        // Gel du direct : 8 s sans image → essai de la version suivante.
+        if started, avLive, statut != .paused, !enRelance, !secoursEpuise,
+           Date().timeIntervalSince(dernierProgres) >= 8 {
             dernierProgres = Date()
             declencherRelance()
         }
@@ -435,12 +452,16 @@ final class Lecteur: NSObject, ObservableObject {
     }
 
     private func declencherRelance() {
-        guard relanceTask == nil else { return }
+        guard relanceTask == nil, !secoursEpuise else { return }
         enRelance = true
         let chercher = resolveFresh
         let lien = avLien
         relanceTask = Task { [weak self] in
-            while !Task.isCancelled {
+            var reprise = false
+            // Secours automatique borné : 4 essais (lien frais puis versions
+            // suivantes de la même chaîne), jamais de boucle infinie.
+            for _ in 0..<4 {
+                if Task.isCancelled { break }
                 var url = lien
                 if let chercher, let s = await chercher() { url = s.url }
                 if Task.isCancelled { break }
@@ -448,8 +469,7 @@ final class Lecteur: NSObject, ObservableObject {
                     guard let self else { return }
                     self.demarrerAV(url: url, headers: self.avEnTetes, live: self.avLive, settings: self.avSettings)
                 }
-                var reprise = false
-                for _ in 0..<14 {
+                for _ in 0..<16 {
                     try? await Task.sleep(nanoseconds: 500_000_000)
                     if Task.isCancelled { break }
                     let ok = await MainActor.run { () -> Bool in
@@ -464,6 +484,12 @@ final class Lecteur: NSObject, ObservableObject {
                 guard let self else { return }
                 self.enRelance = false
                 self.relanceTask = nil
+                if !reprise && !Task.isCancelled {
+                    self.secoursEpuise = true
+                    self.started = false
+                    self.isBuffering = false
+                    self.failure = "Chaîne indisponible pour le moment."
+                }
             }
         }
     }
