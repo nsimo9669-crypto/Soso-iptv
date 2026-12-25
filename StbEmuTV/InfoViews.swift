@@ -38,7 +38,7 @@ struct InfoView: View {
         switch view {
         case "apropos":
             return [
-                "StbEmuTV — version 1.1",
+                "StbEmuTV — version 1.2",
                 "Réédition tvOS de l'interface StbEmuTV Pro 4.4.2.",
                 "LIVE avec EPG, VOD, séries, favoris, sources Stalker / Xtream / M3U.",
                 "L'application ne fournit aucun service IPTV : saisissez les identifiants de votre propre source.",

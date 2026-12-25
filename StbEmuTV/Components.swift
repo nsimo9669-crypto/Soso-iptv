@@ -250,3 +250,31 @@ struct EpgRow: View {
         .frame(width: 706, alignment: .leading)
     }
 }
+
+// MARK: - Barre de progression (chargement d'une source)
+
+struct ProgressBarView: View {
+    let progress: Double
+    let status: String
+    var width: CGFloat = 560
+
+    var body: some View {
+        let p = max(0.0, min(1.0, progress))
+        return VStack(spacing: 8) {
+            ZStack(alignment: .leading) {
+                Capsule()
+                    .fill(Color.white.opacity(0.22))
+                    .frame(width: width, height: 10)
+                Capsule()
+                    .fill(Color.white)
+                    .frame(width: max(8, width * CGFloat(p)), height: 10)
+            }
+            if !status.isEmpty {
+                Text(status)
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundColor(.white)
+                    .lineLimit(1)
+            }
+        }
+    }
+}

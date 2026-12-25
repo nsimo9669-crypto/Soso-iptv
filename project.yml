@@ -21,8 +21,8 @@ targets:
       path: StbEmuTV/Info.plist
       properties:
         CFBundleDisplayName: StbEmuTV
-        CFBundleShortVersionString: "1.0"
-        CFBundleVersion: "1"
+        CFBundleShortVersionString: "1.2"
+        CFBundleVersion: "3"
         UIUserInterfaceStyle: Dark
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true

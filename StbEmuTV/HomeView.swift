@@ -18,20 +18,17 @@ struct HomeView: View {
     var body: some View {
         ZStack(alignment: .topLeading) {
             listPanel
-            tilesRow
+            tabBar
         }
         .onExitCommand { app.back() }
         .onChange(of: focus) { f in
-            if case .tile(let id) = f, id != app.section {
-                app.section = id
-            }
-        }
-        .onMoveCommand { dir in
-            if case .row = focus {
-                switch dir {
-                case .left: switchSection(-1)
-                case .right: switchSection(1)
-                default: break
+            guard let cur = f else { return }
+            switch cur {
+            case .tile(let id):
+                if id != app.section { app.section = id }
+            case .row(let i):
+                if i >= rows.count && !rows.isEmpty {
+                    focus = .row(rows.count - 1)
                 }
             }
         }
@@ -56,6 +53,13 @@ struct HomeView: View {
                         .buttonStyle(PlainButtonStyle())
                         .focused($focus, equals: .row(idx))
                         .id(idx)
+                        .onMoveCommand { dir in
+                            switch dir {
+                            case .left: switchSection(-1, keepRow: idx)
+                            case .right: switchSection(1, keepRow: idx)
+                            default: break
+                            }
+                        }
                     }
                 }
                 .padding(10)
@@ -80,68 +84,80 @@ struct HomeView: View {
         return app.isFavCat(app.section, r.id)
     }
 
-    // MARK: tuiles du bas
+    // MARK: barre d'onglets (positions fixes : Live, VOD, Serie, Sources, Réglages)
 
-    private var tilesRow: some View {
+    private var tabBar: some View {
         let list = AppModel.sections
-        let pos = list.firstIndex(of: app.section) ?? 0
-        let prev = list[(pos - 1 + list.count) % list.count]
-        let next = list[(pos + 1) % list.count]
-        return HStack(spacing: 22) {
-            tileView(prev, active: false)
-            tileView(app.section, active: true)
-            tileView(next, active: false)
+        return HStack(spacing: 14) {
+            ForEach(list, id: \.self) { id in
+                tabButton(id)
+            }
         }
         .frame(width: 1280, alignment: .center)
-        .offset(y: 720 - 44 - 142)
+        .offset(y: 720 - 34 - 104)
     }
 
-    private func tileView(_ id: String, active: Bool) -> some View {
+    private func tabButton(_ id: String) -> some View {
         let label = AppModel.tileLabel(id)
         let imgName = AppModel.tileImage(id)
+        let active = (app.section == id)
         let focused = (focus == .tile(id))
-        let fontSize: CGFloat = label.count > 6 ? 25 : (label.count > 4 ? 29 : 34)
+        let fontSize: CGFloat = label.count > 6 ? 19 : (label.count > 4 ? 23 : 27)
+        let list = AppModel.sections
         return Button {
-            if id == app.section {
-                focus = .row(0)
-            } else {
-                app.section = id
-                focus = .tile(id)
-            }
+            app.section = id
+            focus = .row(0)
         } label: {
             ZStack {
                 if let ui = loadBundleImage(imgName, ext: "png") {
-                    Image(uiImage: ui).resizable().scaledToFill().frame(width: 368, height: 142).clipped()
+                    Image(uiImage: ui).resizable().scaledToFill().frame(width: 226, height: 104).clipped()
                 } else {
                     Color(hex: 0x1B5FE3)
                 }
-                Color.black.opacity(0.18)
+                Color.black.opacity(active ? 0.12 : 0.38)
                 Text(label)
                     .font(.system(size: fontSize, weight: .bold))
-                    .kerning(1.5)
+                    .kerning(1)
                     .foregroundColor(.white)
-                    .shadow(color: .black.opacity(0.65), radius: 6, x: 0, y: 2)
+                    .shadow(color: .black.opacity(0.7), radius: 5, x: 0, y: 2)
             }
-            .frame(width: 368, height: 142)
+            .frame(width: 226, height: 104)
             .clipShape(RoundedRectangle(cornerRadius: 8))
             .overlay(
                 RoundedRectangle(cornerRadius: 8)
-                    .stroke(active ? Color.white : (focused ? Color.white.opacity(0.85) : Color(hex: 0x3C82FF, alpha: 0.45)),
-                            lineWidth: active ? 3 : 2)
+                    .stroke(active ? Color.white : Color(hex: 0x3C82FF, alpha: 0.35),
+                            lineWidth: active ? 3 : 1.5)
             )
-            .scaleEffect(active ? (focused ? 1.04 : 1.0) : 0.94)
+            .scaleEffect(focused ? 1.06 : (active ? 1.0 : 0.96))
+            .opacity(active || focused ? 1.0 : 0.82)
         }
         .buttonStyle(PlainButtonStyle())
         .focused($focus, equals: .tile(id))
+        .onMoveCommand { dir in
+            guard let i = list.firstIndex(of: id) else { return }
+            switch dir {
+            case .right:
+                if i == list.count - 1 { focus = .tile(list[0]) }
+            case .left:
+                if i == 0 { focus = .tile(list[list.count - 1]) }
+            default: break
+            }
+        }
     }
 
     // MARK: actions
 
-    private func switchSection(_ dir: Int) {
+    private func switchSection(_ dir: Int, keepRow: Int?) {
         let list = AppModel.sections
         guard let i = list.firstIndex(of: app.section) else { return }
         let n = (i + dir + list.count) % list.count
         app.section = list[n]
+        let count = app.homeRows().count
+        if let r = keepRow, count > 0 {
+            focus = .row(min(r, count - 1))
+        } else {
+            focus = .tile(list[n])
+        }
     }
 
     private func activate(_ r: HomeRow) {
@@ -149,7 +165,16 @@ struct HomeView: View {
         switch sec {
         case "sources":
             if r.id == "add" {
-                app.go(.addSource)
+                app.go(.sourceForm(id: ""))
+            } else if r.id == "edit" {
+                if let cur = app.currentSource {
+                    app.go(.sourceForm(id: cur.id))
+                }
+            } else if r.id == "delete" {
+                if app.sources.count <= 1 {
+                    return
+                }
+                app.deleteActiveSource()
             } else if r.id.hasPrefix("src:") {
                 let id = String(r.id.dropFirst(4))
                 if let s = app.sources.first(where: { $0.id == id }) {

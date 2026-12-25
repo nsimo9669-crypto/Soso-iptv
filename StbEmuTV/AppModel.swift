@@ -7,7 +7,7 @@ enum Route: Equatable {
     case grid(section: String, catId: String, title: String)
     case episodes(itemId: String)
     case info(view: String)
-    case addSource
+    case sourceForm(id: String)
 }
 
 struct HomeRow: Identifiable, Hashable {
@@ -25,11 +25,15 @@ final class AppModel: ObservableObject {
     // Onglet actif de l'accueil : live, vod, series, sources, reglages
     @Published var section: String = "live"
 
-    // Catalogue
-    @Published var tvGenres: [Genre] = DemoData.tvGenres
-    @Published var vodGenres: [Genre] = DemoData.vodCats
-    @Published var seriesGenres: [Genre] = DemoData.seriesCats
+    // Catalogue (rempli entièrement au chargement de la source)
+    @Published var tvGenres: [Genre] = []
+    @Published var vodGenres: [Genre] = []
+    @Published var seriesGenres: [Genre] = []
     @Published var channels: [TVChannel] = []
+    @Published var vodAll: [CatalogItem] = []
+    @Published var seriesAll: [CatalogItem] = []
+
+    // Grille courante
     @Published var gridItems: [CatalogItem] = []
     @Published var gridTotal: Int = 0
     @Published var gridTitle: String = ""
@@ -52,11 +56,15 @@ final class AppModel: ObservableObject {
     @Published var activeSourceId: String = ""
     @Published var connected: Bool = true
     @Published var connectMessage: String = "Démo"
+    @Published var loading: Bool = false
+    @Published var loadProgress: Double = 0
+    @Published var loadStatus: String = ""
 
     private var stalker: StalkerClient?
     private var xtream: XtreamClient?
     private var m3u: M3uClient?
     private var epgCache: [String: [EPGProgram]] = [:]
+    private var loadToken = UUID()
 
     static let sections = ["live", "vod", "series", "sources", "reglages"]
 
@@ -81,7 +89,6 @@ final class AppModel: ObservableObject {
     }
 
     init() {
-        channels = AppModel.withNow(DemoData.channels())
         loadSources()
         loadFavorites()
     }
@@ -136,6 +143,9 @@ final class AppModel: ObservableObject {
                               mac: "00:1A:79:00:00:00", user: "", pass: "")]
         }
         activeSourceId = d.string(forKey: "activeSource") ?? sources[0].id
+        if sources.first(where: { $0.id == activeSourceId }) == nil {
+            activeSourceId = sources[0].id
+        }
         setupSource()
     }
 
@@ -146,6 +156,7 @@ final class AppModel: ObservableObject {
     }
 
     func activateSource(_ s: Source) {
+        if s.id == activeSourceId && !loading && connected && !channels.isEmpty { return }
         activeSourceId = s.id
         UserDefaults.standard.set(s.id, forKey: "activeSource")
         setupSource()
@@ -154,108 +165,307 @@ final class AppModel: ObservableObject {
     func addSource(_ s: Source) {
         sources.append(s)
         saveSources()
-        activateSource(s)
+        activeSourceId = s.id
+        UserDefaults.standard.set(s.id, forKey: "activeSource")
+        setupSource()
     }
 
+    func updateSource(_ s: Source) {
+        guard let i = sources.firstIndex(where: { $0.id == s.id }) else { return }
+        sources[i] = s
+        saveSources()
+        if s.id == activeSourceId {
+            setupSource()
+        }
+    }
+
+    func deleteActiveSource() {
+        guard sources.count > 1, let cur = currentSource else { return }
+        sources.removeAll { $0.id == cur.id }
+        activeSourceId = sources[0].id
+        UserDefaults.standard.set(activeSourceId, forKey: "activeSource")
+        saveSources()
+        setupSource()
+    }
+
+    func deleteSource(_ id: String) {
+        guard sources.count > 1 else { return }
+        sources.removeAll { $0.id == id }
+        if activeSourceId == id {
+            activeSourceId = sources[0].id
+            UserDefaults.standard.set(activeSourceId, forKey: "activeSource")
+            saveSources()
+            setupSource()
+        } else {
+            saveSources()
+        }
+    }
+
+    /// Vide toutes les données de la source précédente puis charge la nouvelle.
     func setupSource() {
-        guard let src = currentSource else { return }
+        let token = UUID()
+        loadToken = token
+
         stalker = nil
         xtream = nil
         m3u = nil
         epgCache = [:]
+        tvGenres = []
+        vodGenres = []
+        seriesGenres = []
+        channels = []
+        vodAll = []
+        seriesAll = []
+        gridItems = []
+        gridTotal = 0
+        gridTitle = ""
+        detail = nil
+        episodesItem = nil
+        searchResults = []
+        connected = true
+        connectMessage = ""
+
+        guard let src = currentSource else {
+            loading = false
+            return
+        }
+
         switch src.kind {
         case .demo:
+            loading = false
+            loadProgress = 1
+            loadStatus = ""
             connected = true
             connectMessage = "Démo"
             tvGenres = DemoData.tvGenres
             vodGenres = DemoData.vodCats
             seriesGenres = DemoData.seriesCats
             channels = AppModel.withNow(DemoData.channels())
+            vodAll = DemoData.vodItems
+            seriesAll = DemoData.seriesItems
         case .stalker:
-            let c = StalkerClient(profile: Profile(id: src.id, name: src.name, portalUrl: src.url,
-                                                   mac: src.mac, serial: "", deviceId: ""))
-            stalker = c
-            connectStalker(c)
+            startStalkerLoad(src, token)
         case .xtream:
-            let c = XtreamClient(source: src)
-            xtream = c
-            connectXtream(c)
+            startXtreamLoad(src, token)
         case .m3u:
-            let c = M3uClient(urlString: src.url)
-            m3u = c
-            connectM3u(c)
+            startM3uLoad(src, token)
         }
     }
 
-    private func connectStalker(_ c: StalkerClient) {
-        Task {
-            do {
-                let name = try await c.connect()
-                let gTV = try? await c.genres("tv")
-                let gVOD = try? await c.genres("vod")
-                let gSer = try? await c.genres("series")
-                let chs = try? await c.channels()
-                DispatchQueue.main.async {
-                    self.connected = true
-                    self.connectMessage = name
-                    if let g = gTV, !g.isEmpty { self.tvGenres = g }
-                    if let g = gVOD, !g.isEmpty { self.vodGenres = g }
-                    if let g = gSer, !g.isEmpty { self.seriesGenres = g }
-                    if let ch = chs { self.channels = ch }
-                }
-            } catch {
-                DispatchQueue.main.async {
-                    self.connected = false
-                    self.connectMessage = error.localizedDescription
-                }
-            }
+    private func applyProgress(_ token: UUID, _ status: String, _ progress: Double) {
+        DispatchQueue.main.async {
+            guard self.loadToken == token else { return }
+            self.loadStatus = status
+            self.loadProgress = progress
         }
     }
 
-    private func connectXtream(_ c: XtreamClient) {
+    private func finishLoad(_ token: UUID, src: Source) {
+        DispatchQueue.main.async {
+            guard self.loadToken == token else { return }
+            self.loading = false
+            self.loadProgress = 1
+            self.connected = true
+            self.connectMessage = src.name
+            self.loadStatus = "Source prête — LIVE \(self.channels.count) · VOD \(self.vodAll.count) · SERIE \(self.seriesAll.count)"
+        }
+    }
+
+    private func failLoad(_ token: UUID, _ error: Error) {
+        DispatchQueue.main.async {
+            guard self.loadToken == token else { return }
+            self.loading = false
+            self.connected = false
+            self.connectMessage = error.localizedDescription
+            self.loadStatus = "Échec : " + error.localizedDescription
+        }
+    }
+
+    private func startStalkerLoad(_ src: Source, _ token: UUID) {
+        let c = StalkerClient(profile: Profile(id: src.id, name: src.name, portalUrl: src.url,
+                                               mac: src.mac, serial: "", deviceId: ""))
+        stalker = c
+        loading = true
+        loadProgress = 0.02
+        loadStatus = "Connexion à la source…"
         Task {
             do {
-                let gTV = try await c.liveCategories()
-                let gVOD = try await c.vodCategories()
-                let gSer = try await c.seriesCategories()
-                let chs = try await c.liveStreams()
+                _ = try await c.connect()
+                guard self.loadToken == token else { return }
+                self.applyProgress(token, "Genres…", 0.08)
+
+                let gTV = (try? await c.genres("tv")) ?? []
+                let gVOD = (try? await c.genres("vod")) ?? []
+                let gSer = (try? await c.genres("series")) ?? []
+                guard self.loadToken == token else { return }
                 DispatchQueue.main.async {
-                    self.connected = true
-                    self.connectMessage = self.currentSource?.name ?? "Xtream"
-                    if !gTV.isEmpty { self.tvGenres = gTV }
-                    if !gVOD.isEmpty { self.vodGenres = gVOD }
-                    if !gSer.isEmpty { self.seriesGenres = gSer }
+                    guard self.loadToken == token else { return }
+                    self.tvGenres = gTV
+                    self.vodGenres = gVOD
+                    self.seriesGenres = gSer
+                    self.loadProgress = 0.15
+                }
+
+                self.applyProgress(token, "LIVE…", 0.18)
+                let chs = (try? await c.channels()) ?? []
+                guard self.loadToken == token else { return }
+                DispatchQueue.main.async {
+                    guard self.loadToken == token else { return }
                     self.channels = chs
+                    self.loadProgress = 0.32
+                    self.loadStatus = "LIVE — \(chs.count) chaînes"
                 }
-            } catch {
+
+                // VOD : toutes les catégories, toutes les pages
+                var vodAcc: [CatalogItem] = []
+                var seenVod = Set<String>()
+                let catCount = max(1, gVOD.count)
+                for (i, g) in gVOD.enumerated() {
+                    if self.loadToken != token { return }
+                    var page = 0
+                    var received = 0
+                    var total = 1
+                    while received < total && page < 100 {
+                        guard let r = try? await c.list(section: "vod", catId: g.id, page: page) else { break }
+                        if page == 0 { total = r.total }
+                        if r.items.isEmpty { break }
+                        for it in r.items {
+                            var x = it
+                            x.provider = g.id
+                            let key = g.id + ":" + x.id
+                            if !seenVod.contains(key) {
+                                seenVod.insert(key)
+                                vodAcc.append(x)
+                            }
+                        }
+                        received += r.items.count
+                        page += 1
+                    }
+                    let prog = 0.32 + 0.36 * Double(i + 1) / Double(catCount)
+                    self.applyProgress(token, "VOD — \(vodAcc.count) films", prog)
+                }
+                guard self.loadToken == token else { return }
                 DispatchQueue.main.async {
-                    self.connected = false
-                    self.connectMessage = error.localizedDescription
+                    guard self.loadToken == token else { return }
+                    self.vodAll = vodAcc
                 }
+
+                // Séries : toutes les catégories, toutes les pages
+                var serAcc: [CatalogItem] = []
+                var seenSer = Set<String>()
+                let serCount = max(1, gSer.count)
+                for (i, g) in gSer.enumerated() {
+                    if self.loadToken != token { return }
+                    var page = 0
+                    var received = 0
+                    var total = 1
+                    while received < total && page < 100 {
+                        guard let r = try? await c.list(section: "series", catId: g.id, page: page) else { break }
+                        if page == 0 { total = r.total }
+                        if r.items.isEmpty { break }
+                        for it in r.items {
+                            var x = it
+                            x.provider = g.id
+                            let key = g.id + ":" + x.id
+                            if !seenSer.contains(key) {
+                                seenSer.insert(key)
+                                serAcc.append(x)
+                            }
+                        }
+                        received += r.items.count
+                        page += 1
+                    }
+                    let prog = 0.68 + 0.3 * Double(i + 1) / Double(serCount)
+                    self.applyProgress(token, "SERIE — \(serAcc.count) séries", prog)
+                }
+                guard self.loadToken == token else { return }
+                DispatchQueue.main.async {
+                    guard self.loadToken == token else { return }
+                    self.seriesAll = serAcc
+                }
+                self.finishLoad(token, src: src)
+            } catch {
+                self.failLoad(token, error)
             }
         }
     }
 
-    private func connectM3u(_ c: M3uClient) {
+    private func startXtreamLoad(_ src: Source, _ token: UUID) {
+        let c = XtreamClient(source: src)
+        xtream = c
+        loading = true
+        loadProgress = 0.02
+        loadStatus = "Connexion à la source…"
+        Task {
+            do {
+                let gTV = (try? await c.liveCategories()) ?? []
+                let gVOD = (try? await c.vodCategories()) ?? []
+                let gSer = (try? await c.seriesCategories()) ?? []
+                guard self.loadToken == token else { return }
+                DispatchQueue.main.async {
+                    guard self.loadToken == token else { return }
+                    self.tvGenres = gTV
+                    self.vodGenres = gVOD
+                    self.seriesGenres = gSer
+                    self.loadProgress = 0.1
+                }
+                self.applyProgress(token, "LIVE…", 0.12)
+                let chs = (try? await c.liveStreams()) ?? []
+                guard self.loadToken == token else { return }
+                DispatchQueue.main.async {
+                    guard self.loadToken == token else { return }
+                    self.channels = chs
+                    self.loadProgress = 0.4
+                    self.loadStatus = "LIVE — \(chs.count) chaînes"
+                }
+                self.applyProgress(token, "VOD…", 0.45)
+                let vods = await c.vodList(catId: "*")
+                guard self.loadToken == token else { return }
+                DispatchQueue.main.async {
+                    guard self.loadToken == token else { return }
+                    self.vodAll = vods
+                    self.loadProgress = 0.72
+                    self.loadStatus = "VOD — \(vods.count) films"
+                }
+                self.applyProgress(token, "SERIE…", 0.74)
+                let sers = await c.seriesList(catId: "*")
+                guard self.loadToken == token else { return }
+                DispatchQueue.main.async {
+                    guard self.loadToken == token else { return }
+                    self.seriesAll = sers
+                }
+                self.finishLoad(token, src: src)
+            } catch {
+                self.failLoad(token, error)
+            }
+        }
+    }
+
+    private func startM3uLoad(_ src: Source, _ token: UUID) {
+        let c = M3uClient(urlString: src.url)
+        m3u = c
+        loading = true
+        loadProgress = 0.05
+        loadStatus = "Téléchargement de la playlist…"
         Task {
             do {
                 let chs = try await c.load()
+                guard self.loadToken == token else { return }
                 var seen: [String] = []
                 for ch in chs where !ch.genreId.isEmpty && !seen.contains(ch.genreId) { seen.append(ch.genreId) }
                 let gens = seen.map { Genre(id: $0, title: $0) }
                 DispatchQueue.main.async {
-                    self.connected = true
-                    self.connectMessage = self.currentSource?.name ?? "M3U"
+                    guard self.loadToken == token else { return }
                     self.channels = chs
                     self.tvGenres = gens
                     self.vodGenres = []
                     self.seriesGenres = []
+                    self.vodAll = []
+                    self.seriesAll = []
                 }
+                self.finishLoad(token, src: src)
             } catch {
-                DispatchQueue.main.async {
-                    self.connected = false
-                    self.connectMessage = error.localizedDescription
-                }
+                self.failLoad(token, error)
             }
         }
     }
@@ -323,7 +533,9 @@ final class AppModel: ObservableObject {
             var rows: [HomeRow] = sources.map { s in
                 HomeRow(id: "src:" + s.id, title: s.name.isEmpty ? s.url : s.name, isCat: false)
             }
-            rows.append(HomeRow(id: "add", title: "+ AJOUTER UNE SOURCE", isCat: false))
+            rows.append(HomeRow(id: "add", title: "+ NOUVELLE SOURCE", isCat: false))
+            rows.append(HomeRow(id: "edit", title: "MODIFIER LA SOURCE ACTIVE", isCat: false))
+            rows.append(HomeRow(id: "delete", title: "SUPPRIMER LA SOURCE ACTIVE", isCat: false))
             return rows
         case "reglages":
             return [
@@ -383,10 +595,12 @@ final class AppModel: ObservableObject {
     func loadEpgIfNeeded(_ ch: TVChannel) {
         if isDemo { return }
         if epgCache[ch.id] != nil { return }
+        let token = loadToken
         if let xt = xtream {
             Task {
                 let list = await xt.epg(streamId: ch.id)
                 DispatchQueue.main.async {
+                    guard self.loadToken == token else { return }
                     self.epgCache[ch.id] = list
                     self.objectWillChange.send()
                 }
@@ -397,6 +611,7 @@ final class AppModel: ObservableObject {
             Task {
                 let list = await st.tvEpg(ch.id)
                 DispatchQueue.main.async {
+                    guard self.loadToken == token else { return }
                     self.epgCache[ch.id] = list
                     self.objectWillChange.send()
                 }
@@ -404,57 +619,21 @@ final class AppModel: ObservableObject {
         }
     }
 
-    // MARK: - Grille VOD / Séries
+    // MARK: - Grille VOD / Séries (en mémoire, instantanée)
 
-    func openGrid(section: String, catId: String, title: String) {
-        gridSection = section
-        gridTitle = title
-        gridItems = []
-        gridTotal = 0
-        detail = nil
-        go(.grid(section: section, catId: catId, title: title))
-        loadGrid(section: section, catId: catId)
+    func itemsFor(section: String, catId: String) -> [CatalogItem] {
+        if isDemo { return filterDemo(section: section, catId: catId) }
+        let all = section == "vod" ? vodAll : seriesAll
+        if catId == "fav" {
+            let f = section == "vod" ? favVOD : favSeries
+            return all.filter { f.contains($0.id) }
+        }
+        if catId == "*" { return all }
+        return all.filter { $0.provider == catId }
     }
 
-    func loadGrid(section: String, catId: String) {
-        if isDemo {
-            let all = section == "vod" ? DemoData.vodItems : DemoData.seriesItems
-            gridItems = filterDemo(all, section: section, catId: catId)
-            gridTotal = gridItems.count
-            detail = gridItems.first
-            return
-        }
-        if let xt = xtream {
-            Task {
-                var items: [CatalogItem]
-                if section == "vod" { items = await xt.vodList(catId: catId) }
-                else { items = await xt.seriesList(catId: catId) }
-                if catId == "fav" {
-                    let favs = section == "vod" ? self.favVOD : self.favSeries
-                    items = items.filter { favs.contains($0.id) }
-                }
-                DispatchQueue.main.async {
-                    self.gridItems = items
-                    self.gridTotal = items.count
-                    self.detail = items.first
-                }
-            }
-            return
-        }
-        if let st = stalker {
-            Task {
-                if let r = try? await st.list(section: section, catId: catId, page: 0) {
-                    DispatchQueue.main.async {
-                        self.gridItems = r.items
-                        self.gridTotal = r.total
-                        self.detail = r.items.first
-                    }
-                }
-            }
-        }
-    }
-
-    private func filterDemo(_ all: [CatalogItem], section: String, catId: String) -> [CatalogItem] {
+    private func filterDemo(section: String, catId: String) -> [CatalogItem] {
+        let all = section == "vod" ? DemoData.vodItems : DemoData.seriesItems
         if catId == "fav" {
             let f = section == "vod" ? favVOD : favSeries
             return all.filter { f.contains($0.id) }
@@ -475,13 +654,30 @@ final class AppModel: ObservableObject {
         return all
     }
 
+    func openGrid(section: String, catId: String, title: String) {
+        gridSection = section
+        gridTitle = title
+        gridItems = itemsFor(section: section, catId: catId)
+        gridTotal = gridItems.count
+        detail = gridItems.first
+        go(.grid(section: section, catId: catId, title: title))
+    }
+
+    func loadGrid(section: String, catId: String) {
+        gridItems = itemsFor(section: section, catId: catId)
+        gridTotal = gridItems.count
+        detail = gridItems.first
+    }
+
     func selectItem(_ item: CatalogItem) {
         detail = item
         guard !isDemo, let st = stalker else { return }
+        let token = loadToken
         let section = gridSection
         Task {
             let d = await st.info(section: section, item: item)
             DispatchQueue.main.async {
+                guard self.loadToken == token else { return }
                 if self.detail?.id == item.id { self.detail = d }
             }
         }
@@ -493,9 +689,11 @@ final class AppModel: ObservableObject {
         episodesItem = item
         go(.episodes(itemId: item.id))
         if !isDemo, let st = stalker {
+            let token = loadToken
             Task {
                 let d = await st.info(section: "series", item: item)
                 DispatchQueue.main.async {
+                    guard self.loadToken == token else { return }
                     if self.episodesItem?.id == item.id { self.episodesItem = d }
                 }
             }
@@ -512,13 +710,8 @@ final class AppModel: ObservableObject {
             searchResults = res.map { CatalogItem(id: $0.id, name: $0.name, cmd: $0.cmd) }
             return
         }
-        if isDemo {
-            let all = section == "vod" ? DemoData.vodItems : DemoData.seriesItems
-            searchResults = all.filter { $0.name.lowercased().contains(q) }
-            return
-        }
-        let loaded = gridItems.filter { $0.name.lowercased().contains(q) }
-        searchResults = loaded
+        let all = section == "vod" ? vodAll : seriesAll
+        searchResults = all.filter { $0.name.lowercased().contains(q) }
     }
 
     // MARK: - Lecture
@@ -545,12 +738,7 @@ final class AppModel: ObservableObject {
         let now = Date().timeIntervalSince1970
         let programs = epgFor(ch)
         let cur = programs.first { $0.start <= now && now < $0.stop } ?? ch.epgNow
-        let sub: String
-        if let c = cur {
-            sub = epgClock(c.start) + " · " + c.title
-        } else {
-            sub = ""
-        }
+        let sub = cur.map { epgClock($0.start) + " · " + $0.title } ?? ""
         let item = CatalogItem(id: ch.id, name: ch.name, cmd: ch.cmd)
         Task {
             let url = await resolveLink(section: "tv", item: item)

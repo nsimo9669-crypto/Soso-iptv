@@ -29,6 +29,10 @@ struct RootView: View {
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundColor(.white.opacity(0.42))
                         .position(x: 1280 - 72, y: 720 - 14)
+                    if app.loading {
+                        ProgressBarView(progress: app.loadProgress, status: app.loadStatus, width: 560)
+                            .position(x: 640, y: 34)
+                    }
                 }
                 .frame(width: 1280, height: 720, alignment: .topLeading)
                 .scaleEffect(scale, anchor: .topLeading)
@@ -54,8 +58,8 @@ struct RootView: View {
             EpisodesView()
         case .info(let view):
             InfoView(view: view)
-        case .addSource:
-            AddSourceView()
+        case .sourceForm(let id):
+            SourceFormView(sourceId: id)
         }
     }
 }
