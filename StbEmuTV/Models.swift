@@ -73,3 +73,26 @@ struct PlayItem: Identifiable {
     let url: URL?
     let isLive: Bool
 }
+
+enum SourceKind: String, Codable {
+    case demo, stalker, xtream, m3u
+
+    var label: String {
+        switch self {
+        case .demo: return "Démo"
+        case .stalker: return "Stalker"
+        case .xtream: return "Xtream"
+        case .m3u: return "M3U"
+        }
+    }
+}
+
+struct Source: Identifiable, Codable, Equatable {
+    var id: String
+    var kind: SourceKind
+    var name: String
+    var url: String
+    var mac: String
+    var user: String
+    var pass: String
+}

@@ -11,12 +11,30 @@ struct HomeView: View {
 
     private var rows: [HomeRow] { app.homeRows() }
 
+    private var showStars: Bool {
+        app.section == "live" || app.section == "vod" || app.section == "series" || app.section == "sources"
+    }
+
     var body: some View {
         ZStack(alignment: .topLeading) {
             listPanel
             tilesRow
         }
         .onExitCommand { app.back() }
+        .onChange(of: focus) { f in
+            if case .tile(let id) = f, id != app.section {
+                app.section = id
+            }
+        }
+        .onMoveCommand { dir in
+            if case .row = focus {
+                switch dir {
+                case .left: switchSection(-1)
+                case .right: switchSection(1)
+                default: break
+                }
+            }
+        }
     }
 
     // MARK: liste
@@ -31,8 +49,8 @@ struct HomeView: View {
                         } label: {
                             RowView(title: r.title,
                                     showCat: r.isCat,
-                                    showStar: app.section != "info",
-                                    isFav: app.isFavCat(app.section, r.id),
+                                    showStar: showStars,
+                                    isFav: rowIsFav(r),
                                     selected: focus == .row(idx))
                         }
                         .buttonStyle(PlainButtonStyle())
@@ -54,6 +72,14 @@ struct HomeView: View {
         }
     }
 
+    private func rowIsFav(_ r: HomeRow) -> Bool {
+        if app.section == "sources" {
+            return r.id == "src:" + app.activeSourceId
+        }
+        if app.section == "reglages" { return false }
+        return app.isFavCat(app.section, r.id)
+    }
+
     // MARK: tuiles du bas
 
     private var tilesRow: some View {
@@ -73,6 +99,8 @@ struct HomeView: View {
     private func tileView(_ id: String, active: Bool) -> some View {
         let label = AppModel.tileLabel(id)
         let imgName = AppModel.tileImage(id)
+        let focused = (focus == .tile(id))
+        let fontSize: CGFloat = label.count > 6 ? 25 : (label.count > 4 ? 29 : 34)
         return Button {
             if id == app.section {
                 focus = .row(0)
@@ -87,10 +115,10 @@ struct HomeView: View {
                 } else {
                     Color(hex: 0x1B5FE3)
                 }
-                Color.black.opacity(0.16)
+                Color.black.opacity(0.18)
                 Text(label)
-                    .font(.system(size: 34, weight: .bold))
-                    .kerning(2)
+                    .font(.system(size: fontSize, weight: .bold))
+                    .kerning(1.5)
                     .foregroundColor(.white)
                     .shadow(color: .black.opacity(0.65), radius: 6, x: 0, y: 2)
             }
@@ -98,10 +126,10 @@ struct HomeView: View {
             .clipShape(RoundedRectangle(cornerRadius: 8))
             .overlay(
                 RoundedRectangle(cornerRadius: 8)
-                    .stroke(active ? Color.white : Color(hex: 0x3C82FF, alpha: 0.45),
+                    .stroke(active ? Color.white : (focused ? Color.white.opacity(0.85) : Color(hex: 0x3C82FF, alpha: 0.45)),
                             lineWidth: active ? 3 : 2)
             )
-            .scaleEffect(active ? 1.0 : 0.94)
+            .scaleEffect(active ? (focused ? 1.04 : 1.0) : 0.94)
         }
         .buttonStyle(PlainButtonStyle())
         .focused($focus, equals: .tile(id))
@@ -109,19 +137,39 @@ struct HomeView: View {
 
     // MARK: actions
 
+    private func switchSection(_ dir: Int) {
+        let list = AppModel.sections
+        guard let i = list.firstIndex(of: app.section) else { return }
+        let n = (i + dir + list.count) % list.count
+        app.section = list[n]
+    }
+
     private func activate(_ r: HomeRow) {
         let sec = app.section
-        if sec == "info" {
-            switch r.id {
-            case "profils", "profil": app.go(.profiles)
-            case "parametres": app.go(.settings)
-            default: app.go(.info(view: r.id))
+        switch sec {
+        case "sources":
+            if r.id == "add" {
+                app.go(.addSource)
+            } else if r.id.hasPrefix("src:") {
+                let id = String(r.id.dropFirst(4))
+                if let s = app.sources.first(where: { $0.id == id }) {
+                    app.activateSource(s)
+                }
             }
-            return
-        }
-        if sec == "tv" {
+        case "reglages":
+            switch r.id {
+            case "apropos":
+                app.go(.info(view: "apropos"))
+            case "support":
+                app.go(.info(view: "support"))
+            case "clear":
+                app.clearFavorites()
+            default:
+                break
+            }
+        case "live":
             app.go(.tv(catId: r.id, title: r.title))
-        } else {
+        default:
             app.openGrid(section: sec, catId: r.id, title: r.title)
         }
     }

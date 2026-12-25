@@ -54,10 +54,8 @@ struct RootView: View {
             EpisodesView()
         case .info(let view):
             InfoView(view: view)
-        case .profiles:
-            ProfilesView()
-        case .settings:
-            SettingsView()
+        case .addSource:
+            AddSourceView()
         }
     }
 }

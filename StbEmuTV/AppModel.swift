@@ -7,8 +7,7 @@ enum Route: Equatable {
     case grid(section: String, catId: String, title: String)
     case episodes(itemId: String)
     case info(view: String)
-    case profiles
-    case settings
+    case addSource
 }
 
 struct HomeRow: Identifiable, Hashable {
@@ -23,8 +22,8 @@ final class AppModel: ObservableObject {
     @Published var route: Route = .home
     private var history: [Route] = []
 
-    // Accueil
-    @Published var section: String = "tv"
+    // Onglet actif de l'accueil : live, vod, series, sources, reglages
+    @Published var section: String = "live"
 
     // Catalogue
     @Published var tvGenres: [Genre] = DemoData.tvGenres
@@ -48,46 +47,42 @@ final class AppModel: ObservableObject {
     @Published var favSeries: Set<String> = []
     @Published var favCats: Set<String> = []
 
-    // Profils
-    @Published var profiles: [Profile] = []
-    @Published var activeProfileId: String = ""
+    // Sources
+    @Published var sources: [Source] = []
+    @Published var activeSourceId: String = ""
     @Published var connected: Bool = true
     @Published var connectMessage: String = "Démo"
 
     private var stalker: StalkerClient?
+    private var xtream: XtreamClient?
+    private var m3u: M3uClient?
     private var epgCache: [String: [EPGProgram]] = [:]
 
-    static let infoRows: [HomeRow] = [
-        HomeRow(id: "profil", title: "MON PROFIL", isCat: false),
-        HomeRow(id: "profils", title: "PORTAILS / PROFILS", isCat: false),
-        HomeRow(id: "parametres", title: "PARAMÈTRES", isCat: false),
-        HomeRow(id: "apropos", title: "À PROPOS", isCat: false),
-        HomeRow(id: "support", title: "SUPPORT", isCat: false),
-    ]
-
-    static let sections = ["tv", "vod", "series", "info"]
+    static let sections = ["live", "vod", "series", "sources", "reglages"]
 
     static func tileLabel(_ id: String) -> String {
         switch id {
-        case "tv": return "TV"
+        case "live": return "LIVE"
         case "vod": return "VOD"
-        case "series": return "SERIES"
-        default: return "INFO"
+        case "series": return "SERIE"
+        case "sources": return "SOURCES"
+        default: return "RÉGLAGES"
         }
     }
 
     static func tileImage(_ id: String) -> String {
         switch id {
-        case "tv": return "tile_tv"
+        case "live": return "tile_tv"
         case "vod": return "tile_vod"
         case "series": return "tile_series"
-        default: return "tile_info"
+        case "sources": return "tile_sources"
+        default: return "tile_settings"
         }
     }
 
     init() {
         channels = AppModel.withNow(DemoData.channels())
-        loadProfiles()
+        loadSources()
         loadFavorites()
     }
 
@@ -121,51 +116,78 @@ final class AppModel: ObservableObject {
         route = .home
     }
 
-    // MARK: - Profils
+    // MARK: - Sources
 
-    var currentProfile: Profile? {
-        profiles.first { $0.id == activeProfileId }
+    var currentSource: Source? {
+        sources.first { $0.id == activeSourceId }
     }
 
     var isDemo: Bool {
-        (currentProfile?.portalUrl ?? "demo") == "demo"
+        (currentSource?.kind ?? .demo) == .demo
     }
 
-    func loadProfiles() {
+    func loadSources() {
         let d = UserDefaults.standard
-        if let data = d.data(forKey: "profiles"),
-           let list = try? JSONDecoder().decode([Profile].self, from: data), !list.isEmpty {
-            profiles = list
+        if let data = d.data(forKey: "sources"),
+           let list = try? JSONDecoder().decode([Source].self, from: data), !list.isEmpty {
+            sources = list
         } else {
-            profiles = [Profile(id: "demo", name: "Démo", portalUrl: "demo",
-                                mac: "00:1A:79:00:00:00", serial: "", deviceId: "")]
+            sources = [Source(id: "demo", kind: .demo, name: "Démo", url: "demo",
+                              mac: "00:1A:79:00:00:00", user: "", pass: "")]
         }
-        activeProfileId = d.string(forKey: "activeProfile") ?? profiles[0].id
-        setupStalker()
+        activeSourceId = d.string(forKey: "activeSource") ?? sources[0].id
+        setupSource()
     }
 
-    func saveProfiles() {
-        if let data = try? JSONEncoder().encode(profiles) {
-            UserDefaults.standard.set(data, forKey: "profiles")
+    func saveSources() {
+        if let data = try? JSONEncoder().encode(sources) {
+            UserDefaults.standard.set(data, forKey: "sources")
         }
     }
 
-    func activateProfile(_ p: Profile) {
-        activeProfileId = p.id
-        UserDefaults.standard.set(p.id, forKey: "activeProfile")
-        setupStalker()
+    func activateSource(_ s: Source) {
+        activeSourceId = s.id
+        UserDefaults.standard.set(s.id, forKey: "activeSource")
+        setupSource()
     }
 
-    func setupStalker() {
-        guard let p = currentProfile else { return }
-        if p.portalUrl == "demo" {
-            stalker = nil
+    func addSource(_ s: Source) {
+        sources.append(s)
+        saveSources()
+        activateSource(s)
+    }
+
+    func setupSource() {
+        guard let src = currentSource else { return }
+        stalker = nil
+        xtream = nil
+        m3u = nil
+        epgCache = [:]
+        switch src.kind {
+        case .demo:
             connected = true
             connectMessage = "Démo"
-            return
+            tvGenres = DemoData.tvGenres
+            vodGenres = DemoData.vodCats
+            seriesGenres = DemoData.seriesCats
+            channels = AppModel.withNow(DemoData.channels())
+        case .stalker:
+            let c = StalkerClient(profile: Profile(id: src.id, name: src.name, portalUrl: src.url,
+                                                   mac: src.mac, serial: "", deviceId: ""))
+            stalker = c
+            connectStalker(c)
+        case .xtream:
+            let c = XtreamClient(source: src)
+            xtream = c
+            connectXtream(c)
+        case .m3u:
+            let c = M3uClient(urlString: src.url)
+            m3u = c
+            connectM3u(c)
         }
-        let c = StalkerClient(profile: p)
-        stalker = c
+    }
+
+    private func connectStalker(_ c: StalkerClient) {
         Task {
             do {
                 let name = try await c.connect()
@@ -190,6 +212,54 @@ final class AppModel: ObservableObject {
         }
     }
 
+    private func connectXtream(_ c: XtreamClient) {
+        Task {
+            do {
+                let gTV = try await c.liveCategories()
+                let gVOD = try await c.vodCategories()
+                let gSer = try await c.seriesCategories()
+                let chs = try await c.liveStreams()
+                DispatchQueue.main.async {
+                    self.connected = true
+                    self.connectMessage = self.currentSource?.name ?? "Xtream"
+                    if !gTV.isEmpty { self.tvGenres = gTV }
+                    if !gVOD.isEmpty { self.vodGenres = gVOD }
+                    if !gSer.isEmpty { self.seriesGenres = gSer }
+                    self.channels = chs
+                }
+            } catch {
+                DispatchQueue.main.async {
+                    self.connected = false
+                    self.connectMessage = error.localizedDescription
+                }
+            }
+        }
+    }
+
+    private func connectM3u(_ c: M3uClient) {
+        Task {
+            do {
+                let chs = try await c.load()
+                var seen: [String] = []
+                for ch in chs where !ch.genreId.isEmpty && !seen.contains(ch.genreId) { seen.append(ch.genreId) }
+                let gens = seen.map { Genre(id: $0, title: $0) }
+                DispatchQueue.main.async {
+                    self.connected = true
+                    self.connectMessage = self.currentSource?.name ?? "M3U"
+                    self.channels = chs
+                    self.tvGenres = gens
+                    self.vodGenres = []
+                    self.seriesGenres = []
+                }
+            } catch {
+                DispatchQueue.main.async {
+                    self.connected = false
+                    self.connectMessage = error.localizedDescription
+                }
+            }
+        }
+    }
+
     // MARK: - Favoris
 
     func loadFavorites() {
@@ -200,26 +270,17 @@ final class AppModel: ObservableObject {
         favCats = Set(d.stringArray(forKey: "fav.cats") ?? [])
     }
 
-    func isFavCat(_ section: String, _ id: String) -> Bool {
-        favCats.contains(section + ":" + id)
-    }
-
-    func toggleFavCat(_ section: String, _ id: String) {
-        let key = section + ":" + id
-        if favCats.contains(key) { favCats.remove(key) } else { favCats.insert(key) }
-        UserDefaults.standard.set(Array(favCats), forKey: "fav.cats")
-    }
-
     func saveFavorites() {
         let d = UserDefaults.standard
         d.set(Array(favTV), forKey: "fav.tv")
         d.set(Array(favVOD), forKey: "fav.vod")
         d.set(Array(favSeries), forKey: "fav.series")
+        d.set(Array(favCats), forKey: "fav.cats")
     }
 
     func isFav(_ section: String, _ id: String) -> Bool {
         switch section {
-        case "tv": return favTV.contains(id)
+        case "tv", "live": return favTV.contains(id)
         case "vod": return favVOD.contains(id)
         default: return favSeries.contains(id)
         }
@@ -227,7 +288,7 @@ final class AppModel: ObservableObject {
 
     func toggleFav(_ section: String, _ id: String) {
         switch section {
-        case "tv":
+        case "tv", "live":
             if favTV.contains(id) { favTV.remove(id) } else { favTV.insert(id) }
         case "vod":
             if favVOD.contains(id) { favVOD.remove(id) } else { favVOD.insert(id) }
@@ -237,32 +298,54 @@ final class AppModel: ObservableObject {
         saveFavorites()
     }
 
+    func isFavCat(_ section: String, _ id: String) -> Bool {
+        favCats.contains(section + ":" + id)
+    }
+
+    func toggleFavCat(_ section: String, _ id: String) {
+        let key = section + ":" + id
+        if favCats.contains(key) { favCats.remove(key) } else { favCats.insert(key) }
+        saveFavorites()
+    }
+
+    func clearFavorites() {
+        favTV = []
+        favVOD = []
+        favSeries = []
+        saveFavorites()
+    }
+
     // MARK: - Accueil
 
     func homeRows() -> [HomeRow] {
-        if section == "info" { return AppModel.infoRows }
-        var rows: [HomeRow] = [
-            HomeRow(id: "fav", title: "FAVORITE", isCat: false),
-            HomeRow(id: "*", title: "ALL", isCat: false),
-        ]
-        for g in genresFor(section) {
-            rows.append(HomeRow(id: g.id, title: g.title, isCat: true))
-        }
-        return rows
-    }
-
-    func genresFor(_ section: String) -> [Genre] {
         switch section {
-        case "tv": return tvGenres
-        case "vod": return vodGenres
-        case "series": return seriesGenres
-        default: return []
+        case "sources":
+            var rows: [HomeRow] = sources.map { s in
+                HomeRow(id: "src:" + s.id, title: s.name.isEmpty ? s.url : s.name, isCat: false)
+            }
+            rows.append(HomeRow(id: "add", title: "+ AJOUTER UNE SOURCE", isCat: false))
+            return rows
+        case "reglages":
+            return [
+                HomeRow(id: "apropos", title: "À PROPOS", isCat: false),
+                HomeRow(id: "support", title: "SUPPORT", isCat: false),
+                HomeRow(id: "clear", title: "VIDER LES FAVORIS", isCat: false),
+            ]
+        case "live":
+            return liveRows()
+        default:
+            var rows: [HomeRow] = [
+                HomeRow(id: "fav", title: "FAVORITE", isCat: false),
+                HomeRow(id: "*", title: "ALL", isCat: false),
+            ]
+            for g in genresFor(section) {
+                rows.append(HomeRow(id: g.id, title: g.title, isCat: true))
+            }
+            return rows
         }
     }
 
-    // MARK: - TV
-
-    func tvCatRows() -> [HomeRow] {
+    func liveRows() -> [HomeRow] {
         var rows: [HomeRow] = [
             HomeRow(id: "fav", title: "FAVORITE", isCat: false),
             HomeRow(id: "*", title: "ALL", isCat: false),
@@ -272,6 +355,19 @@ final class AppModel: ObservableObject {
         }
         return rows
     }
+
+    func genresFor(_ sec: String) -> [Genre] {
+        switch sec {
+        case "live": return tvGenres
+        case "vod": return vodGenres
+        case "series": return seriesGenres
+        default: return []
+        }
+    }
+
+    // MARK: - TV
+
+    func tvCatRows() -> [HomeRow] { liveRows() }
 
     func channelsFor(_ catId: String) -> [TVChannel] {
         if catId == "fav" { return channels.filter { favTV.contains($0.id) } }
@@ -287,12 +383,23 @@ final class AppModel: ObservableObject {
     func loadEpgIfNeeded(_ ch: TVChannel) {
         if isDemo { return }
         if epgCache[ch.id] != nil { return }
-        guard let client = stalker else { return }
-        Task {
-            let list = await client.tvEpg(ch.id)
-            DispatchQueue.main.async {
-                self.epgCache[ch.id] = list
-                self.objectWillChange.send()
+        if let xt = xtream {
+            Task {
+                let list = await xt.epg(streamId: ch.id)
+                DispatchQueue.main.async {
+                    self.epgCache[ch.id] = list
+                    self.objectWillChange.send()
+                }
+            }
+            return
+        }
+        if let st = stalker {
+            Task {
+                let list = await st.tvEpg(ch.id)
+                DispatchQueue.main.async {
+                    self.epgCache[ch.id] = list
+                    self.objectWillChange.send()
+                }
             }
         }
     }
@@ -317,13 +424,31 @@ final class AppModel: ObservableObject {
             detail = gridItems.first
             return
         }
-        guard let client = stalker else { return }
-        Task {
-            if let r = try? await client.list(section: section, catId: catId, page: 0) {
+        if let xt = xtream {
+            Task {
+                var items: [CatalogItem]
+                if section == "vod" { items = await xt.vodList(catId: catId) }
+                else { items = await xt.seriesList(catId: catId) }
+                if catId == "fav" {
+                    let favs = section == "vod" ? self.favVOD : self.favSeries
+                    items = items.filter { favs.contains($0.id) }
+                }
                 DispatchQueue.main.async {
-                    self.gridItems = r.items
-                    self.gridTotal = r.total
-                    self.detail = r.items.first
+                    self.gridItems = items
+                    self.gridTotal = items.count
+                    self.detail = items.first
+                }
+            }
+            return
+        }
+        if let st = stalker {
+            Task {
+                if let r = try? await st.list(section: section, catId: catId, page: 0) {
+                    DispatchQueue.main.async {
+                        self.gridItems = r.items
+                        self.gridTotal = r.total
+                        self.detail = r.items.first
+                    }
                 }
             }
         }
@@ -352,10 +477,10 @@ final class AppModel: ObservableObject {
 
     func selectItem(_ item: CatalogItem) {
         detail = item
-        guard !isDemo, let client = stalker else { return }
+        guard !isDemo, let st = stalker else { return }
         let section = gridSection
         Task {
-            let d = await client.info(section: section, item: item)
+            let d = await st.info(section: section, item: item)
             DispatchQueue.main.async {
                 if self.detail?.id == item.id { self.detail = d }
             }
@@ -367,9 +492,9 @@ final class AppModel: ObservableObject {
     func openEpisodes(_ item: CatalogItem) {
         episodesItem = item
         go(.episodes(itemId: item.id))
-        if !isDemo, let client = stalker {
+        if !isDemo, let st = stalker {
             Task {
-                let d = await client.info(section: "series", item: item)
+                let d = await st.info(section: "series", item: item)
                 DispatchQueue.main.async {
                     if self.episodesItem?.id == item.id { self.episodesItem = d }
                 }
@@ -382,13 +507,18 @@ final class AppModel: ObservableObject {
     func search(section: String, query: String) {
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         if q.isEmpty { searchResults = []; return }
-        if section == "tv" {
+        if section == "tv" || section == "live" {
             let res = channels.filter { $0.name.lowercased().contains(q) }
             searchResults = res.map { CatalogItem(id: $0.id, name: $0.name, cmd: $0.cmd) }
             return
         }
-        let all = section == "vod" ? DemoData.vodItems : DemoData.seriesItems
-        searchResults = all.filter { $0.name.lowercased().contains(q) }
+        if isDemo {
+            let all = section == "vod" ? DemoData.vodItems : DemoData.seriesItems
+            searchResults = all.filter { $0.name.lowercased().contains(q) }
+            return
+        }
+        let loaded = gridItems.filter { $0.name.lowercased().contains(q) }
+        searchResults = loaded
     }
 
     // MARK: - Lecture
@@ -397,8 +527,16 @@ final class AppModel: ObservableObject {
         if isDemo {
             return Bundle.main.url(forResource: "demo", withExtension: "mp4")
         }
-        guard let client = stalker else { return nil }
-        return try? await client.link(section: section, item: item)
+        if let st = stalker {
+            return try? await st.link(section: section, item: item)
+        }
+        if let xt = xtream {
+            return xt.linkURL(section: section, item: item)
+        }
+        if m3u != nil {
+            return URL(string: item.cmd)
+        }
+        return nil
     }
 
     func playChannel(_ list: [TVChannel], index: Int) {
