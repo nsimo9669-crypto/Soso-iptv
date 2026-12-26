@@ -107,11 +107,11 @@ final class Lecteur: NSObject, ObservableObject {
                   objet === self.avPlayer.currentItem else { return }
             self.ended = true
         }
-        vlc.resolveFresh = { [weak self] in
-            guard let self else { return nil }
-            if let f = self.resolveFresh { return await f() }
-            return nil
-        }
+        // NOTE : le moteur de Haizer n'a pas de membre resolveFresh (sa
+        // relance était pilotée par son propre PlayerModel via le compteur
+        // stalls). Ici, la relance est déjà assurée par la boucle de
+        // PlayerView (tenterRelance, chaque seconde) et par le repli
+        // automatique AVPlayer → VLC ci-dessous : rien à brancher.
         // Les états du moteur de Haizer remontent à l'écran quand c'est lui
         // qui lit.
         vlc.$started.receive(on: RunLoop.main).sink { [weak self] v in
