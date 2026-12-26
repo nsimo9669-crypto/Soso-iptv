@@ -61,6 +61,10 @@ final class Lecteur: NSObject, ObservableObject {
     @Published var ended = false
     /// Compteur de démarrages réels du flux (AVPlayer ou libVLC).
     @Published var demarrage = 0
+    /// 2.57 : relais du compteur de blocages du moteur libVLC (position figée
+    /// plus de 6 s alors que VLC se croit en lecture). La boucle de relance de
+    /// l'écran s'en sert pour relancer une chaîne gelée en cours de lecture.
+    @Published var stalls = 0
 
     /// Liens frais pour la relance automatique (fournis par l'application).
     var resolveFresh: (() async -> ResolvedStream?)?
@@ -127,7 +131,15 @@ final class Lecteur: NSObject, ObservableObject {
         vlc.$isBuffering.receive(on: RunLoop.main).sink { [weak self] v in
             guard let self, !self.utiliseAV else { return }
             self.isBuffering = v
-            if v { HaizerVLC.noteBuffering() }
+            // 2.57 : ne compter que les vraies remises en tampon, une fois la
+            // première image affichée. À l'ouverture, isBuffering passe à vrai
+            // pour chaque chaîne : c'était compté comme un incident et le
+            // cache réseau montait à 1 200 ms après trois zaps.
+            if v, self.vlc.started { HaizerVLC.noteBuffering() }
+        }.store(in: &pont)
+        vlc.$stalls.receive(on: RunLoop.main).sink { [weak self] v in
+            guard let self, !self.utiliseAV else { return }
+            self.stalls = v
         }.store(in: &pont)
         vlc.$pistesAudio.receive(on: RunLoop.main).sink { [weak self] _ in
             guard let self, !self.utiliseAV else { return }

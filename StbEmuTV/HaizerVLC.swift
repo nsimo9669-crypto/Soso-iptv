@@ -86,16 +86,21 @@ final class HaizerVLC: NSObject, ObservableObject, VLCMediaPlayerDelegate {
     private var seekReprises = 0
     private var seekDepuis = Date()
 
-    /// D2 : plus de 2 mises en tampon en 30 s et le cache réseau monte de
-    /// 300 ms, jusqu'à 1 500 ms. Valeur mémorisée par appareil.
+    /// D2 : plus de 2 mises en tampon en 30 s et le cache réseau monte par
+    /// paliers de 150 ms, plafonné à 800 ms.
     static func noteBuffering() {
+        // 2.57 : aucune remise en tampon ne compte avant la premiere image
+        // (l'ouverture d'une chaine n'est pas un incident).
+        guard premierJeu else { return }
         let now = Date()
         tampons = tampons.filter { now.timeIntervalSince($0) < 30 }
         tampons.append(now)
-        if tampons.count > 2, premierJeu, liveCaching < 1200 {
-            liveCaching = min(1200, liveCaching + 500)
+        // 2.57 : plafond abaisse de 1200 a 800 ms. L'ancienne montee
+        // (500 -> 1200 par pas de 500) ajoutait jusqu'a 0,7 s d'attente a
+        // chaque zap ; 800 ms suffisent a absorber les flux instables.
+        if tampons.count > 2, liveCaching < 800 {
+            liveCaching = min(800, liveCaching + 150)
             raison = "montee a \(liveCaching) ms (\(tampons.count) tampons/30 s)"
-            UserDefaults.standard.set(liveCaching, forKey: "vlcCacheMs")
         }
     }
 
@@ -189,6 +194,16 @@ final class HaizerVLC: NSObject, ObservableObject, VLCMediaPlayerDelegate {
         // 2.52 : reprise automatique de la connexion quand le direct coupe.
         media.addOption(":http-reconnect")
         media.addOption(":no-sub-autodetect-file")
+        // 2.57 : image qui se casse en carreaux (macro-blocs) sur le direct.
+        // Decodage materiel explicite, aucune image sautee et filtre de boucle
+        // toujours applique : un decodage degrade rend l'image mosaique dans
+        // les zones qui bougent. Ces trois options avaient ete ajoutees au
+        // moteur de MySTB (2.56) mais manquaient dans la copie StbEmuTV.
+        media.addOption(":avcodec-hw=any")
+        media.addOption(":avcodec-skip-frames=0")
+        media.addOption(":avcodec-skip-loopfilter=0")
+        // Pas de titre du flux affiche par-dessus l'image au demarrage.
+        media.addOption(":no-video-title-show")
 
         player.stop()
         player.media = media

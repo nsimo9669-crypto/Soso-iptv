@@ -61,6 +61,8 @@ struct PlayerView: View {
     @State private var montreRond = false
     @State private var essaisSansSucces = 0
     @State private var demarrageVu = 0
+    /// 2.57 : dernier compteur de blocages vu (gel d'une chaîne déjà démarrée).
+    @State private var stallsVu = 0
     /// 2.56 : anti-rebond du zap — les flèches qui se répètent à moins de
     /// 0,25 s ne sautent qu'une fois : la zapette ne défile plus plusieurs
     /// chaînes d'un coup quand on appuie un peu fort.
@@ -794,6 +796,7 @@ struct PlayerView: View {
         loading = true
         errorMsg = ""
         demarrageVu = engine.demarrage
+        stallsVu = engine.stalls
         essaisSansSucces = 0
         dernierOuverture = Date()
         if montreRond { withAnimation(.easeOut(duration: 0.2)) { montreRond = false } }
@@ -989,9 +992,33 @@ struct PlayerView: View {
             if montreRond { withAnimation(.easeOut(duration: 0.2)) { montreRond = false } }
             return
         }
-        guard Date().timeIntervalSince(dernierOuverture) >= 0.9 else { return }
+        // 2.57 : chaîne déjà démarrée puis gelée (position figée plus de 6 s
+        // alors que VLC se croit en lecture) : on relance sans attendre.
+        // Le garde-fou « position > 1 » évite de relancer un flux dont VLC
+        // n'expose pas de position (temps resté à 0).
+        if engine.stalls != stallsVu {
+            stallsVu = engine.stalls
+            if engine.position > 1 {
+                essaisSansSucces = 0
+                dernierOuverture = .distantPast
+            }
+        }
+        // 2.57 : laisser à la chaîne le temps de s'ouvrir (connexion au
+        // portail + première image) avant de relancer. Avant, 0,9 s : le flux
+        // était coupé puis rouvert chaque seconde, et une chaîne qui met 2 s à
+        // afficher sa première image ne démarrait jamais — c'était la cause
+        // principale des coupures au changement de chaîne.
+        let ecoule = Date().timeIntervalSince(dernierOuverture)
+        let delai = essaisSansSucces == 0 ? 4.0 : 3.0
+        if ecoule < delai {
+            // Rond de chargement seulement après 2 s sans image.
+            if ecoule >= 2.0, !montreRond {
+                withAnimation(.easeOut(duration: 0.25)) { montreRond = true }
+            }
+            return
+        }
         essaisSansSucces += 1
-        if essaisSansSucces >= 2, !montreRond {
+        if !montreRond {
             withAnimation(.easeOut(duration: 0.25)) { montreRond = true }
         }
         let ch = channels[idx]
