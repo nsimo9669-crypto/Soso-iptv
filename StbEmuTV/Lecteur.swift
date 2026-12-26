@@ -224,26 +224,16 @@ final class Lecteur: NSObject, ObservableObject {
 
     // MARK: - Ouverture
 
-    /// AVPlayer est choisi pour ce qu'Apple sait lire : HLS adaptatif (.m3u8),
-    /// MP4/MOV/M4V, et **tout le direct HTTP(S)** — c'est le montage de
-    /// HAIZER IPTV+ (PlayerModel.start) : sur le même portail, le direct y
-    /// passe par AVPlayer et l'image est propre, alors que libVLC sur tvOS
-    /// fabrique les carreaux. Le repli automatique sur libVLC (8 s sans
-    /// image, ou erreur) reste en place pour les flux qu'AVPlayer refuse
-    /// (MKV, AVI, udp, rtsp…) et pour la VOD.
-    private func doitUtiliserAV(_ url: String, live: Bool) -> Bool {
+    /// AVPlayer est choisi pour ce qu'Apple sait lire en haute qualité : HLS
+    /// adaptatif (.m3u8 : 4K, HDR10/HLG/Dolby Vision, Atmos) et fichiers
+    /// MP4/MOV/M4V. Tout le reste (MPEG-TS brut des portails, MKV, AVI…)
+    /// part sur le moteur de Haizer.
+    private func doitUtiliserAV(_ url: String) -> Bool {
         let bas = url.lowercased()
         let chemin = bas.split(separator: "?").first.map(String.init) ?? bas
         let ext = (chemin as NSString).pathExtension
-        if ext == "m3u8" || ext == "mp4" || ext == "mov" || ext == "m4v" { return true }
-        if live, StreamAddress.isHTTP(url), !directSansAV { return true }
-        return false
+        return ext == "m3u8" || ext == "mp4" || ext == "mov" || ext == "m4v"
     }
-
-    /// 2.57c : mis à vrai si AVPlayer n'a pas réussi à lire le direct. Les
-    /// zaps suivants repartent alors directement sur libVLC, sans repayer
-    /// l'attente du repli à chaque chaîne.
-    private var directSansAV = false
 
     func open(url: String, headers: [String: String], live: Bool, settings: AppSettings = AppSettings()) {
         annulerRelance()
@@ -256,7 +246,7 @@ final class Lecteur: NSObject, ObservableObject {
         ended = false
         dernierTemps = -1
         dernierProgres = Date()
-        if doitUtiliserAV(propre, live: live) {
+        if doitUtiliserAV(propre) {
             demarrerAV(url: propre, headers: headers, live: live, settings: settings)
         } else {
             basculerSurVLC(url: propre, headers: headers, live: live, settings: settings)
@@ -284,7 +274,7 @@ final class Lecteur: NSObject, ObservableObject {
             switch settings.buffer {
             case "fast": item.preferredForwardBufferDuration = 1.5
             case "antifreeze": item.preferredForwardBufferDuration = 6
-            default: item.preferredForwardBufferDuration = 2
+            default: item.preferredForwardBufferDuration = 3
             }
         } else {
             switch settings.buffer {
@@ -293,13 +283,7 @@ final class Lecteur: NSObject, ObservableObject {
             default: item.preferredForwardBufferDuration = 5
             }
         }
-        // 2.57c : direct = départ immédiat (première image dès le premier
-        // segment), le tampon se remplit derrière. Même réglage que
-        // HAIZER IPTV+ (start : automaticallyWaitsToMinimizeStalling = !isLive).
-        avPlayer.automaticallyWaitsToMinimizeStalling = live ? false : (settings.buffer != "fast")
-        // Qualité max : pas de plafond de débit ni de résolution.
-        item.preferredMaximumResolution = CGSize(width: 3840, height: 2160)
-        item.preferredPeakBitRate = 0
+        avPlayer.automaticallyWaitsToMinimizeStalling = settings.buffer != "fast"
         avPlayer.allowsExternalPlayback = true
         avPlayer.audiovisualBackgroundPlaybackPolicy = .continuesIfPossible
 
@@ -394,12 +378,10 @@ final class Lecteur: NSObject, ObservableObject {
         }
 
         // Repli automatique : AVPlayer n'a pas démarré (statut en échec ou
-        // toujours rien au bout du délai) → le moteur libVLC prend le relais.
-        // Direct : 5 s (une chaîne doit sortir vite), VOD : 8 s.
+        // toujours rien au bout de 8 s) → le moteur de Haizer prend le relais.
         if !started, !enRelance, !secoursEpuise {
             let echoue = avPlayer.currentItem?.status == .failed
-            if echoue || Date().timeIntervalSince(avDebut) >= (avLive ? 5 : 8) {
-                if avLive { directSansAV = true }
+            if echoue || Date().timeIntervalSince(avDebut) >= 8 {
                 basculerSurVLC(url: avLien, headers: avEnTetes, live: avLive, settings: avSettings)
                 return
             }
@@ -603,44 +585,30 @@ final class Lecteur: NSObject, ObservableObject {
     }
 }
 
-/// Surface vidéo : libVLC dessine dans une vue NUE (aucune sous-vue, comme
-/// VLCSurface de HAIZERIPTV2), et AVPlayerLayer vient par-dessus dans une vue
-/// sœur pour les flux HLS/MP4.
-///
-/// 2.57b : avant, la vue donnée à libVLC contenait déjà l'AVHostView (même
-/// masquée). Chez Haizer, la surface est un UIView vide : le rendu tvOS de
-/// libVLC y pose directement sa couche. Une sous-vue AVPlayerLayer dans le
-/// même arbre était la seule différence de montage qui restait avec
-/// StbEmuTV — d'où ce montage en deux vues sœurs.
+/// Surface vidéo : la vue de la surface elle-même est donnée à libVLC (même
+/// montage que HaizerIPTV), avec la couche AVPlayerLayer par-dessus pour les
+/// flux HLS/MP4.
 struct SurfaceLecteur: UIViewRepresentable {
     @ObservedObject var engine: Lecteur
 
     func makeUIView(context: Context) -> UIView {
-        let racine = UIView()
-        racine.backgroundColor = .black
-        let vlcVue = UIView()
-        vlcVue.backgroundColor = .black
+        let conteneur = UIView()
+        conteneur.backgroundColor = .black
         let av = AVHostView()
         av.backgroundColor = .black
-        racine.addSubview(vlcVue)
-        racine.addSubview(av)
-        vlcVue.translatesAutoresizingMaskIntoConstraints = false
+        conteneur.addSubview(av)
         av.translatesAutoresizingMaskIntoConstraints = false
         NSLayoutConstraint.activate([
-            vlcVue.leadingAnchor.constraint(equalTo: racine.leadingAnchor),
-            vlcVue.trailingAnchor.constraint(equalTo: racine.trailingAnchor),
-            vlcVue.topAnchor.constraint(equalTo: racine.topAnchor),
-            vlcVue.bottomAnchor.constraint(equalTo: racine.bottomAnchor),
-            av.leadingAnchor.constraint(equalTo: racine.leadingAnchor),
-            av.trailingAnchor.constraint(equalTo: racine.trailingAnchor),
-            av.topAnchor.constraint(equalTo: racine.topAnchor),
-            av.bottomAnchor.constraint(equalTo: racine.bottomAnchor)
+            av.leadingAnchor.constraint(equalTo: conteneur.leadingAnchor),
+            av.trailingAnchor.constraint(equalTo: conteneur.trailingAnchor),
+            av.topAnchor.constraint(equalTo: conteneur.topAnchor),
+            av.bottomAnchor.constraint(equalTo: conteneur.bottomAnchor)
         ])
-        engine.brancher(avHost: av, vlcVue: vlcVue)
-        return racine
+        engine.brancher(avHost: av, vlcVue: conteneur)
+        return conteneur
     }
 
-    func updateUIView(_ racine: UIView, context: Context) {
+    func updateUIView(_ conteneur: UIView, context: Context) {
         engine.majVisibilite()
     }
 }

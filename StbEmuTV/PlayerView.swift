@@ -83,10 +83,9 @@ struct PlayerView: View {
                 SurfaceLecteur(engine: engine)
                     .frame(width: geo.size.width, height: geo.size.height)
 
-                if montreRond && errorMsg.isEmpty && !repriseDialog && nextEnAttente == nil {
-                    RondChargement()
-                        .transition(.opacity)
-                }
+                // 2.58 : plus de rond de chargement. Pendant un changement de
+                // chaîne, l'image de la précédente reste affichée jusqu'à ce
+                // que la nouvelle soit prête (permutation dans Lecteur.tic).
 
                 if !errorMsg.isEmpty {
                     VStack(spacing: 10) {
@@ -1010,17 +1009,12 @@ struct PlayerView: View {
         // principale des coupures au changement de chaîne.
         let ecoule = Date().timeIntervalSince(dernierOuverture)
         let delai = essaisSansSucces == 0 ? 3.5 : 3.0
-        if ecoule < delai {
-            // Rond de chargement seulement après 1,5 s sans image.
-            if ecoule >= 1.5, !montreRond {
-                withAnimation(.easeOut(duration: 0.25)) { montreRond = true }
-            }
-            return
-        }
+        // 2.58 : zapping instantané — pendant qu'une nouvelle chaîne se charge
+        // en arrière-plan (l'ancienne reste à l'écran), on ne relance rien.
+        // 2.58 : plus de rond de chargement du tout : l'image de la chaîne
+        // précédente reste affichée jusqu'à la permutation.
+        if ecoule < delai { return }
         essaisSansSucces += 1
-        if !montreRond {
-            withAnimation(.easeOut(duration: 0.25)) { montreRond = true }
-        }
         let ch = channels[idx]
         let payload = CatalogItem(id: ch.id, name: ch.title, cmd: ch.cmd)
         // 2.57b : lien frais (force) dès la PREMIÈRE relance. Le lien joué
