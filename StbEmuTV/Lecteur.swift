@@ -84,7 +84,7 @@ final class Lecteur: NSObject, ObservableObject {
     private var avSousIdx = -1
     private var avPistesChargees = false
     private var avVue: AVHostView?
-    private var bassinsVLC: [UIView] = []
+    private var vueVLC: UIView?
     private var minuteur: Timer?
     private var dernierTemps: Double = -1
     private var dernierProgres = Date()
@@ -127,6 +127,7 @@ final class Lecteur: NSObject, ObservableObject {
         vlc.$isBuffering.receive(on: RunLoop.main).sink { [weak self] v in
             guard let self, !self.utiliseAV else { return }
             self.isBuffering = v
+            if v { HaizerVLC.noteBuffering() }
         }.store(in: &pont)
         vlc.$pistesAudio.receive(on: RunLoop.main).sink { [weak self] _ in
             guard let self, !self.utiliseAV else { return }
@@ -181,29 +182,32 @@ final class Lecteur: NSObject, ObservableObject {
 
     // MARK: - Surfaces
 
-    /// Branche les vues d'affichage. Le moteur de Haizer dessine dans UNE
-    /// seule vue (première couche) ; la seconde reste noire, inutilisée.
-    func brancher(avHost: AVHostView, vlcViews: [UIView]) {
+    /// Branche les vues d'affichage. Même montage que HaizerIPTV : libVLC
+    /// dessine directement dans la vue de la surface (celle que SwiftUI
+    /// dimensionne à l'écran) ; la couche AVPlayerLayer vient par-dessus pour
+    /// les flux HLS/MP4.
+    func brancher(avHost: AVHostView, vlcVue: UIView) {
         avVue = avHost
         avHost.playerLayer.player = avPlayer
         avHost.playerLayer.videoGravity = avSettings.aspect == "fill" ? .resizeAspectFill : .resizeAspect
         avHost.backgroundColor = .black
-        bassinsVLC = vlcViews
+        vueVLC = vlcVue
         // CRUCIAL : sans cette ligne le moteur de Haizer joue le son mais ne
-        // dessine jamais — l'écran reste noir. On lui donne la couche visible.
-        if let premiere = vlcViews.first { vlc.attacher(premiere) }
+        // dessine jamais — l'écran reste noir. On lui donne la vue de surface.
+        vlc.attacher(vlcVue)
         majVisibilite()
     }
 
     func majVisibilite() {
-        for (i, v) in bassinsVLC.enumerated() {
-            v.isHidden = utiliseAV || i != 0
-        }
         avVue?.isHidden = !utiliseAV
-        // Sécurité : la couche visible porte toujours le dessin du moteur
+        if utiliseAV, let av = avVue, let parent = av.superview {
+            // AVPlayer : sa couche passe devant celle ajoutée par libVLC.
+            parent.bringSubviewToFront(av)
+        }
+        // Sécurité : la surface porte toujours le dessin du moteur
         // (utile après un retour depuis AVPlayer, la surface peut avoir été
         // recréée par SwiftUI).
-        if !utiliseAV, let v = bassinsVLC.first { vlc.attacher(v) }
+        if !utiliseAV, let v = vueVLC { vlc.attacher(v) }
     }
 
     // MARK: - Ouverture
@@ -569,8 +573,9 @@ final class Lecteur: NSObject, ObservableObject {
     }
 }
 
-/// Surface vidéo : AVPlayerLayer devant, la couche de dessin du moteur de
-/// Haizer derrière.
+/// Surface vidéo : la vue de la surface elle-même est donnée à libVLC (même
+/// montage que HaizerIPTV), avec la couche AVPlayerLayer par-dessus pour les
+/// flux HLS/MP4.
 struct SurfaceLecteur: UIViewRepresentable {
     @ObservedObject var engine: Lecteur
 
@@ -579,21 +584,15 @@ struct SurfaceLecteur: UIViewRepresentable {
         conteneur.backgroundColor = .black
         let av = AVHostView()
         av.backgroundColor = .black
-        let a = UIView(); a.backgroundColor = .black
-        let b = UIView(); b.backgroundColor = .black
-        conteneur.addSubview(a)
-        conteneur.addSubview(b)
         conteneur.addSubview(av)
-        for v in [a, b, av] {
-            v.translatesAutoresizingMaskIntoConstraints = false
-            NSLayoutConstraint.activate([
-                v.leadingAnchor.constraint(equalTo: conteneur.leadingAnchor),
-                v.trailingAnchor.constraint(equalTo: conteneur.trailingAnchor),
-                v.topAnchor.constraint(equalTo: conteneur.topAnchor),
-                v.bottomAnchor.constraint(equalTo: conteneur.bottomAnchor)
-            ])
-        }
-        engine.brancher(avHost: av, vlcViews: [a, b])
+        av.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            av.leadingAnchor.constraint(equalTo: conteneur.leadingAnchor),
+            av.trailingAnchor.constraint(equalTo: conteneur.trailingAnchor),
+            av.topAnchor.constraint(equalTo: conteneur.topAnchor),
+            av.bottomAnchor.constraint(equalTo: conteneur.bottomAnchor)
+        ])
+        engine.brancher(avHost: av, vlcVue: conteneur)
         return conteneur
     }
 
