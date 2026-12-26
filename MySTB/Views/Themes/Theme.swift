@@ -46,9 +46,11 @@ struct Theme: Identifiable {
         name: "Classique",
         iconName: "theme_classic",
         accentColor: Color(hex: 0x38BDF8), // Cyan de l'interface actuelle
+        // 2.56 : fond plus profond, moins eblouissant dans le noir de la piece
+        // (le bleu vif 0x0F4EC2 fatiguait les yeux sur grand ecran).
         backgroundGradient: [
-            Color(hex: 0x041744), // abyss
-            Color(hex: 0x0F4EC2)  // sapphire
+            Color(hex: 0x04122F), // abyss
+            Color(hex: 0x0B3E9E)  // sapphire adouci
         ],
         fontFamily: "SF Pro Text",
         presets: ThemePresets(
@@ -154,12 +156,14 @@ struct ThemePalette {
     let textMuted: Color
 
     /// Bleu royal actuel de l'application (photos de référence)
+    /// 2.56 : palette classique adoucie — fond plus sombre, bordures moins
+    /// lumineuses (l'ancien bleu vif « faisait mal aux yeux »).
     static let classic = ThemePalette(
-        backgroundGradient: [Color(hex: 0x041744), Color(hex: 0x0F4EC2)],
-        midnight: Color(hex: 0x020B24), abyss: Color(hex: 0x041744), royalBlue: Color(hex: 0x082D7B),
-        sapphire: Color(hex: 0x0F4EC2), azure: Color(hex: 0x1E6BF1),
-        glass: Color(hex: 0x072461).opacity(0.80), glassElevated: Color(hex: 0x0B3280).opacity(0.90),
-        border: Color(hex: 0x7DD3FC).opacity(0.30), borderBright: Color(hex: 0x60A5FA),
+        backgroundGradient: [Color(hex: 0x04122F), Color(hex: 0x0B3E9E)],
+        midnight: Color(hex: 0x020B24), abyss: Color(hex: 0x04122F), royalBlue: Color(hex: 0x082D7B),
+        sapphire: Color(hex: 0x0B3E9E), azure: Color(hex: 0x1E6BF1),
+        glass: Color(hex: 0x072461).opacity(0.86), glassElevated: Color(hex: 0x0B3280).opacity(0.93),
+        border: Color(hex: 0x7DD3FC).opacity(0.20), borderBright: Color(hex: 0x60A5FA),
         focusCyan: Color(hex: 0x38BDF8), focusPill: Color(hex: 0xF1F6FF), focusPillText: Color(hex: 0x061E54),
         textPrimary: Color(hex: 0xF8FAFC), textSecondary: Color(hex: 0xBFD4F5), textMuted: Color(hex: 0x7FA3D9)
     )
@@ -189,17 +193,17 @@ extension Theme {
         name: "STBEmu",
         iconName: "theme_stbemu",
         accentColor: Color(hex: 0x67E8F9),
-        backgroundGradient: [Color(hex: 0x12306E), Color(hex: 0x0B1C46)],
+        backgroundGradient: [Color(hex: 0x0E2657), Color(hex: 0x0B1C46)],
         fontFamily: "SF Pro Text",
         presets: ThemePresets()
     )
 }
 
 extension ThemePalette {
-    /// Bleu vitré du design STBEmu / MAG
+    /// Bleu vitré du design STBEmu / MAG (2.56 : adouci)
     static let stbemu = ThemePalette(
-        backgroundGradient: [Color(hex: 0x12306E), Color(hex: 0x0B1C46)],
-        midnight: Color(hex: 0x041744), abyss: Color(hex: 0x0B1C46), royalBlue: Color(hex: 0x12306E),
+        backgroundGradient: [Color(hex: 0x0E2657), Color(hex: 0x0B1C46)],
+        midnight: Color(hex: 0x041744), abyss: Color(hex: 0x0B1C46), royalBlue: Color(hex: 0x0E2657),
         sapphire: Color(hex: 0x1E3A8A), azure: Color(hex: 0x2563EB),
         glass: Color(hex: 0x12306E).opacity(0.88), glassElevated: Color(hex: 0x123060).opacity(0.95),
         border: Color(hex: 0x82B9FF).opacity(0.45), borderBright: Color(hex: 0x67E8F9),

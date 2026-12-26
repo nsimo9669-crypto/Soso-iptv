@@ -144,9 +144,16 @@ struct DirectBrowserView: View {
 
     private func appliquerCategorie() {
         guard categories.indices.contains(catIndex) else { return }
-        categorieActive = categories[catIndex].id
-        chaines = groupes[categorieActive] ?? []
-        chanIndex = 0
+        // 2.56 : changement de categorie sans animation. Le LazyVStack
+        // animait le remplacement de toutes les lignes : la colonne de
+        // chaines « sautait » a chaque changement de categorie rapide.
+        var tx = Transaction()
+        tx.disablesAnimations = true
+        withTransaction(tx) {
+            categorieActive = categories[catIndex].id
+            chaines = groupes[categorieActive] ?? []
+            chanIndex = 0
+        }
     }
 
     // MARK: Colonnes
@@ -168,7 +175,12 @@ struct DirectBrowserView: View {
                 .clipped()
                 .onChange(of: focusID) { _, id in
                     guard let id, id.hasPrefix("cat-") else { return }
-                    withAnimation(.easeOut(duration: 0.05)) {
+                    // 2.56 : defilement sans animation. L'animation sur
+                    // chaque deplacement de focus faisait « sauter » la
+                    // liste quand on naviguait vite dans la zapette.
+                    var tx = Transaction()
+                    tx.disablesAnimations = true
+                    withTransaction(tx) {
                         proxy.scrollTo(id, anchor: .center)
                     }
                 }

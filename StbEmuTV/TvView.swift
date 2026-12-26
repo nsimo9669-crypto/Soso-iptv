@@ -148,7 +148,12 @@ struct TvView: View {
                 },
                 TVMenuAction(title: "Regarder en plein écran", symbol: "play.rectangle.fill") {
                     stopPreview()
-                    app.playChannel(list, index: sel)
+                    // 2.56 : le portail doit libérer la session de l'aperçu
+                    // avant que le plein écran ouvre la sienne (sessions
+                    // uniques : sinon certaines chaînes ne démarrent jamais).
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+                        app.playChannel(list, index: sel)
+                    }
                 }
             ]
         }
@@ -313,8 +318,8 @@ struct TvView: View {
         }
         .padding(.horizontal, 18)
         .frame(width: 528, height: 81)
-        .background(RoundedRectangle(cornerRadius: 7.5).fill(Color(hex: 0x092678, alpha: 0.55)))
-        .overlay(RoundedRectangle(cornerRadius: 7.5).stroke(Color(hex: 0x6EA0FF, alpha: 0.30), lineWidth: 1.5))
+        .background(RoundedRectangle(cornerRadius: 7.5).fill(Color(hex: 0x071B4D, alpha: 0.55)))
+        .overlay(RoundedRectangle(cornerRadius: 7.5).stroke(Color(hex: 0x6EA0FF, alpha: 0.20), lineWidth: 1.5))
     }
 
     private func chanRow(_ c: TVChannel, selected isSel: Bool) -> some View {
@@ -352,7 +357,7 @@ struct TvView: View {
         .frame(width: 528, height: 96)
         .background(
             RoundedRectangle(cornerRadius: 7.5).fill(
-                LinearGradient(colors: isSel ? [Color(hex: 0x6EA3FF), Color(hex: 0x2A63DC)] : [Color(hex: 0x1E63E8), Color(hex: 0x123EA8)],
+                LinearGradient(colors: isSel ? [Color(hex: 0x6EA3FF), Color(hex: 0x2A63DC)] : [Color(hex: 0x14418C), Color(hex: 0x0C2B66)],
                                startPoint: .leading, endPoint: .trailing))
         )
         .overlay(RoundedRectangle(cornerRadius: 7.5).stroke(isSel ? Color.white : Color(hex: 0x82B9FF, alpha: 0.22), lineWidth: isSel ? 2 : 1))
@@ -516,7 +521,13 @@ struct TvView: View {
             let list = channels
             if sel >= 0, sel < list.count {
                 stopPreview()
-                app.playChannel(list, index: sel)
+                // 2.56 : pause de 0,4 s — le portail libère la session de
+                // l'aperçu avant que le plein écran ouvre la sienne. Sans
+                // elle, certaines chaînes jouaient en petit écran mais le
+                // plein écran ne démarrait jamais.
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+                    app.playChannel(list, index: sel)
+                }
             }
         }
     }
@@ -571,7 +582,7 @@ struct CatchupSheet: View {
                 .foregroundColor(Color(hex: 0xB9CDF5))
         }
         .padding(60)
-        .background(Color(hex: 0x08206E).ignoresSafeArea())
+        .background(Color(hex: 0x050D2B).ignoresSafeArea())
         .onExitCommand { dismiss() }
     }
 }

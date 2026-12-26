@@ -110,7 +110,12 @@ final class VLCEngine: NSObject, ObservableObject, VLCMediaPlayerDelegate {
         // jusqu'a une seconde d'attente avant la premiere image apres
         // plusieurs zaps, vecue comme un blocage. On ne monte plus jamais.
         if tampons.count > 2, premierJeu {
-            Self.raison = "fixe a \(Self.liveCaching) ms (\(tampons.count) tampons/30 s)"
+            // 2.56 : image qui se casse en petits carreaux (macro-blocs) =
+            // tampon trop court sur un flux instable. On remonte le palier
+            // par petits pas de 150 ms, plafonne a 600 ms pour ne pas
+            // ralentir le zap : le depart reste rapide a chaque chaine.
+            Self.liveCaching = min(600, Self.liveCaching + 150)
+            Self.raison = "remonte a \(Self.liveCaching) ms (\(tampons.count) tampons/30 s)"
         }
     }
 
@@ -156,8 +161,12 @@ final class VLCEngine: NSObject, ObservableObject, VLCMediaPlayerDelegate {
         // le palier repart à 300 ms et les compteurs de blocage sont remis à zéro,
         // afin que la première lecture sur un nouveau serveur soit fluide et que
         // le blocage ne vienne pas d'une session précédente.
-        Self.liveCaching = 300
-        Self.raison = "reinitialise sur nouveau canal"
+        // 2.56 : depart 300 ms, mais si la session precedente a beaucoup
+        // mis en tampon, on garde le palier remonte (300-600 ms). Repartir
+        // a 300 a chaque zap recomposait l'image en petits carreaux sur
+        // les flux instables.
+        Self.liveCaching = max(300, min(600, Self.liveCaching))
+        Self.raison = "palier \(Self.liveCaching) ms"
         stalls = 0
         dernierTick = (0, Date())
         pistesAudio = []
@@ -196,6 +205,12 @@ final class VLCEngine: NSObject, ObservableObject, VLCMediaPlayerDelegate {
         // 2.52 : reprise automatique de la connexion quand le direct coupe.
         media.addOption(":http-reconnect")
         media.addOption(":no-sub-autodetect-file")
+        // 2.56 : decodage materiel explicite, aucune image sautee ni filtre
+        // de boucle passe : un decodage degradé rend l'image mosaïque
+        // (fonds de « petits carreaux » visibles dans les zones qui bougent).
+        media.addOption(":avcodec-hw=any")
+        media.addOption(":avcodec-skip-frames=0")
+        media.addOption(":avcodec-skip-loopfilter=0")
 
         player.stop()
         player.media = media
@@ -205,9 +220,9 @@ final class VLCEngine: NSObject, ObservableObject, VLCMediaPlayerDelegate {
 
     func replay() {
         guard !currentAddress.isEmpty else { return }
-        // Réinitialise les paramètres de tamponnage pour la reprise de lecture.
-        Self.liveCaching = 300
-        Self.raison = "reprise de lecture"
+        // 2.56 : la reprise de lecture garde le palier courant (300-600 ms),
+        // il a peut-etre ete remonte par les mises en tampon de la session.
+        Self.raison = "reprise de lecture · palier \(Self.liveCaching) ms"
         stalls = 0
         open(url: currentAddress, headers: currentHeaders, startAt: position)
     }

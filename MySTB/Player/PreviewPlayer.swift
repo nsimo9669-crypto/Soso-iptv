@@ -84,14 +84,33 @@ final class PreviewPlayer: ObservableObject {
         if usesVLC { vlc.stop() }
     }
 
+    /// 2.56 : stoppe TOUT l'aperçu (AVPlayer ET libVLC) avant d'ouvrir le
+    /// plein écran, sans oublier la chaîne en cours. `mute()` ne coupait que
+    /// libVLC : l'aperçu AVPlayer gardait le flux ouvert, et beaucoup de
+    /// portails n'autorisent QU'UNE connexion par compte — la résolution du
+    /// plein écran échouait alors (sonde sans réponse) et « rien ne se
+    /// passait » sur certaines chaînes. `unmute()` relance le bon moteur.
+    func pauseForFullScreen() {
+        player.pause()
+        player.replaceCurrentItem(with: nil)
+        vlc.stop()
+        // currentURL et usesVLC restent mémorisés : unmute() relancera le
+        // moteur qui jouait réellement cette chaîne.
+    }
+
     /// Remet le son de l'aperçu (retour depuis le plein écran).
     func unmute() {
         activateAudioSession()
         player.isMuted = false
-        // libVLC a été arrêté avant le plein écran : on relance l'aperçu pour
-        // que la chaîne réapparaisse en petit au retour.
-        if usesVLC, !currentURL.isEmpty {
+        // 2.56 : le moteur arrêté avant le plein écran est relancé, quel
+        // qu'il soit — avant, seuls les flux libVLC revenaient à l'image ;
+        // un aperçu AVPlayer restait noir au retour du plein écran.
+        guard !currentURL.isEmpty else { return }
+        if usesVLC {
             vlc.open(url: currentURL, headers: currentHeaders, startAt: 0, live: true)
+        } else if let link = URL(string: currentURL) {
+            player.replaceCurrentItem(with: AVPlayerItem(url: link))
+            player.play()
         }
     }
 

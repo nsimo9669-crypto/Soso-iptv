@@ -325,10 +325,11 @@ struct BgView: View {
                     .scaledToFill()
                     .frame(width: g.size.width, height: g.size.height)
                     .clipped()
-                    .saturation(1.25)
-                    .brightness(0.06)
+                    // 2.56 : plus de saturation / luminosité forcées — le fond
+                    // éclaircissait tout l'écran et fatiguait les yeux.
+                    .saturation(1.0)
             } else {
-                Color(hex: 0x0A2F9E)
+                Color(hex: 0x071F5E)
             }
         }
     }
@@ -430,12 +431,12 @@ struct RowView: View {
         .frame(width: width, height: height)
         .background(
             RoundedRectangle(cornerRadius: 7.5)
-                .fill(LinearGradient(colors: selected ? [Color.white, Color(hex: 0xEEF4FF)] : [Color(hex: 0x2477F5), Color(hex: 0x1B5FE3), Color(hex: 0x1548BD)],
+                .fill(LinearGradient(colors: selected ? [Color.white, Color(hex: 0xEEF4FF)] : [Color(hex: 0x143F86), Color(hex: 0x0F3172), Color(hex: 0x0B2554)],
                                      startPoint: .leading, endPoint: .trailing))
         )
         .overlay(
             RoundedRectangle(cornerRadius: 7.5)
-                .stroke(selected ? Color.clear : Color(hex: 0x82B9FF, alpha: 0.25), lineWidth: 1.5)
+                .stroke(selected ? Color.clear : Color(hex: 0x82B9FF, alpha: 0.15), lineWidth: 1.5)
         )
     }
 }
@@ -465,12 +466,12 @@ struct ToolButton: View {
                         RoundedRectangle(cornerRadius: 10.5).fill(Color.white)
                     } else {
                         RoundedRectangle(cornerRadius: 10.5).fill(
-                            LinearGradient(colors: [Color(hex: 0x1A54D6, alpha: 0.78), Color(hex: 0x0D2F8C, alpha: 0.78)],
+                            LinearGradient(colors: [Color(hex: 0x123C96, alpha: 0.78), Color(hex: 0x0A2258, alpha: 0.78)],
                                            startPoint: .top, endPoint: .bottom))
                     }
                 }
             )
-            .overlay(RoundedRectangle(cornerRadius: 10.5).stroke(Color(hex: 0x78AAFF, alpha: 0.25), lineWidth: 1.5))
+            .overlay(RoundedRectangle(cornerRadius: 10.5).stroke(Color(hex: 0x78AAFF, alpha: 0.15), lineWidth: 1.5))
         }
         .buttonStyle(BoutonSansEffet())
     }
@@ -504,7 +505,7 @@ struct ToolTile: View {
                 }
             }
         )
-        .overlay(RoundedRectangle(cornerRadius: 10.5).stroke(Color(hex: 0x78AAFF, alpha: 0.25), lineWidth: 1.5))
+        .overlay(RoundedRectangle(cornerRadius: 10.5).stroke(Color(hex: 0x78AAFF, alpha: 0.15), lineWidth: 1.5))
     }
 }
 

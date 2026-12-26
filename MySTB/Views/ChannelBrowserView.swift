@@ -251,7 +251,10 @@ struct LiveTVView: View {
     /// deux bandes-son simultanées, puis on le rétablit au retour.
     private func openFullScreen(_ item: MediaItem) {
         previewJob?.cancel()
-        preview.mute()
+        // 2.56 : on stoppe tout l'aperçu (pas seulement le son) — un flux
+        // qui reste ouvert bloque la connexion du plein écran sur les
+        // portails à session unique.
+        preview.pauseForFullScreen()
         onPlay(item)
     }
 

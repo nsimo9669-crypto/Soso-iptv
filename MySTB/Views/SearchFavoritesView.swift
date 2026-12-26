@@ -621,7 +621,7 @@ struct FavoritesView: View {
                                     // le plein écran (avant, il fallait viser un
                                     // second bouton « Plein écran »).
                                     previewJob?.cancel()
-                                    preview.mute()
+                                    preview.pauseForFullScreen()
                                     onPlay(item)
                                 },
                                 onRemove: {
@@ -700,7 +700,7 @@ struct FavoritesView: View {
             if let focused = focusedItem {
                 TVPillButton(icon: "play.fill", title: "Plein écran", filled: true) {
                     previewJob?.cancel()
-                    preview.mute()
+                    preview.pauseForFullScreen()
                     onPlay(focused)
                 }
             }

@@ -385,8 +385,16 @@ struct RootView: View {
             defer { if !silent { resolving = false } }
             // L'adresse est vérifiée avant d'ouvrir le lecteur : on ne montre
             // plus « Lecture impossible » pour un simple mauvais conteneur.
-            let resolved = await model.resolveStream(for: item, library: library)
+            var resolved = await model.resolveStream(for: item, library: library)
             Diagnostics.shared.zapResolved()
+            // 2.56 : filet de sécurité — certaines chaînes jouent déjà dans
+            // le petit écran d'aperçu (adresse validée en mémoire) mais la
+            // résolution du plein écran échoue (sonde sans réponse, portail
+            // occupé). Au lieu de ne rien ouvrir, on réutilise l'adresse
+            // qui marche : le lecteur tentera les variantes de toute façon.
+            if resolved.urls.isEmpty, let connu = library.knownStream(for: item.id) {
+                resolved = ResolvedStream(urls: [connu], detail: "adresse en mémoire")
+            }
             guard !resolved.urls.isEmpty else {
                 toast = resolved.detail.isEmpty ? "Aucun flux disponible pour \(item.name)" : resolved.detail
                 clearToastLater()

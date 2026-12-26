@@ -61,6 +61,10 @@ struct PlayerView: View {
     @State private var montreRond = false
     @State private var essaisSansSucces = 0
     @State private var demarrageVu = 0
+    /// 2.56 : anti-rebond du zap — les flèches qui se répètent à moins de
+    /// 0,25 s ne sautent qu'une fois : la zapette ne défile plus plusieurs
+    /// chaînes d'un coup quand on appuie un peu fort.
+    @State private var dernierZap = Date.distantPast
     @State private var dernierOuverture = Date.distantPast
     @State private var relanceBoucle: Task<Void, Never>? = nil
 
@@ -875,6 +879,8 @@ struct PlayerView: View {
 
     private func zap(_ dir: Int) {
         guard channels.count > 1 else { return }
+        guard Date().timeIntervalSince(dernierZap) >= 0.25 else { return }
+        dernierZap = Date()
         chainePrecedente = idx
         idx = (idx + dir + channels.count) % channels.count
         menuSel = -1

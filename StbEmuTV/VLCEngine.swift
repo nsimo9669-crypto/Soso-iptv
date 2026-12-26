@@ -173,10 +173,13 @@ final class VLCEngine: NSObject, ObservableObject, VLCMediaPlayerDelegate {
             media.addOption(":http-referrer=\(referer)")
         }
         // Tampon réglable (réglages → TAMPON / ANTI-FREEZE).
+        // 2.56 : le palier « fast » passait de 300 à 500 ms — à 300 ms, les
+        // flux un peu instables recomposent l'image en petits carreaux
+        // (macro-blocs visibles dans les zones qui bougent).
         let cache: Int
         if live {
             switch settings.buffer {
-            case "fast": cache = 300
+            case "fast": cache = 500
             case "antifreeze": cache = 1800
             default: cache = 800
             }
@@ -189,6 +192,10 @@ final class VLCEngine: NSObject, ObservableObject, VLCMediaPlayerDelegate {
         }
         media.addOption(":network-caching=\(cache)")
         media.addOption(":file-caching=1500")
+        // 2.56 : décodage intégral — aucune image sautée, aucun filtrage de
+        // boucle retiré. Un décodage dégradé rend l'image mosaïque.
+        media.addOption(":avcodec-skip-frames=0")
+        media.addOption(":avcodec-skip-loopfilter=0")
         media.addOption(":http-reconnect")
         media.addOption(":no-sub-autodetect-file")
         // Mode image (réglages → MODE IMAGE).

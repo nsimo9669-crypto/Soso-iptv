@@ -103,7 +103,7 @@ struct HomeView: View {
         let end = min(total, start + visibleCount)
         let slice: [HomeRow] = start < end ? Array(all[start..<end]) : []
         return ZStack(alignment: .top) {
-            RoundedRectangle(cornerRadius: 15).fill(Color(hex: 0x08206E, alpha: 0.40))
+            RoundedRectangle(cornerRadius: 15).fill(Color(hex: 0x050D2B, alpha: 0.40))
             VStack(spacing: 15) {
                 ForEach(Array(slice.enumerated()), id: \.element.id) { off, r in
                     let idx = start + off
@@ -119,7 +119,7 @@ struct HomeView: View {
             .padding(15)
         }
         .frame(width: 690, height: 696, alignment: .top)
-        .overlay(RoundedRectangle(cornerRadius: 15).stroke(Color(hex: 0x5A96FF, alpha: 0.20), lineWidth: 1.5))
+        .overlay(RoundedRectangle(cornerRadius: 15).stroke(Color(hex: 0x5A96FF, alpha: 0.14), lineWidth: 1.5))
         .offset(x: 615, y: 66)
     }
 
@@ -167,7 +167,7 @@ struct HomeView: View {
             if let ui = UIImage(named: imgName) ?? loadBundleImage(imgName, ext: "png") {
                 Image(uiImage: ui).resizable().scaledToFill().frame(width: 450, height: 177).clipped()
             } else {
-                Color(hex: 0x1B5FE3)
+                Color(hex: 0x0F3773)
             }
             Color.black.opacity(active ? 0.10 : 0.40)
             Text(label)
@@ -262,8 +262,8 @@ struct HomeView: View {
         }
         .padding(14)
         .frame(width: 480, height: 760, alignment: .top)
-        .background(RoundedRectangle(cornerRadius: 15).fill(Color(hex: 0x08206E, alpha: 0.86)))
-        .overlay(RoundedRectangle(cornerRadius: 15).stroke(Color(hex: 0x5A96FF, alpha: 0.25), lineWidth: 1.5))
+        .background(RoundedRectangle(cornerRadius: 15).fill(Color(hex: 0x050D2B, alpha: 0.86)))
+        .overlay(RoundedRectangle(cornerRadius: 15).stroke(Color(hex: 0x5A96FF, alpha: 0.18), lineWidth: 1.5))
         .offset(x: 120, y: 96)
     }
 
@@ -286,8 +286,8 @@ struct HomeView: View {
         .foregroundColor(selected ? Color(hex: 0x0A2A6B) : .white)
         .padding(.horizontal, 16)
         .frame(width: 452, height: 82)
-        .background(RoundedRectangle(cornerRadius: 10).fill(selected ? Color.white : Color(hex: 0x1A54D6, alpha: 0.55)))
-        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color(hex: 0x78AAFF, alpha: selected ? 0 : 0.25), lineWidth: 1))
+        .background(RoundedRectangle(cornerRadius: 10).fill(selected ? Color.white : Color(hex: 0x123C96, alpha: 0.55)))
+        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color(hex: 0x78AAFF, alpha: selected ? 0 : 0.18), lineWidth: 1))
     }
 
     private func runSideItem() {
