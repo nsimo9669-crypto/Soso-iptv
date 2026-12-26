@@ -103,6 +103,17 @@ final class HaizerVLC: NSObject, ObservableObject, VLCMediaPlayerDelegate {
 
     let player = VLCMediaPlayer()
 
+    /// Vue où le moteur dessine l'image. Branche-la dès que la surface
+    /// existe (le son sort même sans elle, mais l'image non).
+    private var vueDessin: UIView? = nil
+
+    func attacher(_ vue: UIView?) {
+        if let vue, (player.drawable as? UIView) !== vue {
+            vueDessin = vue
+            player.drawable = vue
+        }
+    }
+
     @Published var isPlaying = false
     @Published var isBuffering = false
     @Published var position: Double = 0
@@ -372,6 +383,8 @@ final class HaizerVLC: NSObject, ObservableObject {
         started = false
         failure = "Ce format nécessite libVLC, qui n'a pas pu être embarqué dans cette compilation."
     }
+
+    func attacher(_ vue: UIView?) {}
 
     func replay() {}
     func playNow() {}

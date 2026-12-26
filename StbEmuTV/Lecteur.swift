@@ -189,6 +189,9 @@ final class Lecteur: NSObject, ObservableObject {
         avHost.playerLayer.videoGravity = avSettings.aspect == "fill" ? .resizeAspectFill : .resizeAspect
         avHost.backgroundColor = .black
         bassinsVLC = vlcViews
+        // CRUCIAL : sans cette ligne le moteur de Haizer joue le son mais ne
+        // dessine jamais — l'écran reste noir. On lui donne la couche visible.
+        if let premiere = vlcViews.first { vlc.attacher(premiere) }
         majVisibilite()
     }
 
@@ -197,6 +200,10 @@ final class Lecteur: NSObject, ObservableObject {
             v.isHidden = utiliseAV || i != 0
         }
         avVue?.isHidden = !utiliseAV
+        // Sécurité : la couche visible porte toujours le dessin du moteur
+        // (utile après un retour depuis AVPlayer, la surface peut avoir été
+        // recréée par SwiftUI).
+        if !utiliseAV, let v = bassinsVLC.first { vlc.attacher(v) }
     }
 
     // MARK: - Ouverture
