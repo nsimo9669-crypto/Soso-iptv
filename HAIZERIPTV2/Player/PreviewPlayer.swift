@@ -115,10 +115,6 @@ struct PreviewSurface: View {
     let player: AVPlayer
 
     var body: some View {
-        // Ajusté (sans recadrage) : le zoom « remplir » de l'ancien rendu
-        // coupait et agrandissait l'image, ce qui la rendait moins nette
-        // qu'elle ne l'est vraiment. L'aperçu montre maintenant l'image
-        // complète, comme le plein écran.
-        PlayerSurface(player: player, aspect: .fit)
+        PlayerSurface(player: player, aspect: .fill)
     }
 }

@@ -45,13 +45,6 @@ final class PlayerModel: ObservableObject {
     /// D1 : remplissage du tampon en pourcentage (0-100). -1 = le lecteur
     /// ne publie pas cette valeur (libVLC ne l'expose pas).
     @Published var bufferPct: Int = -1
-    /// Qualité réellement servie par le serveur : résolution décodée et
-    /// débit déclaré. Zéro tant que le lecteur ne l'a pas déclarée.
-    /// Permet de savoir si c'est la SOURCE qui envoie du SD/720p plutôt
-    /// que le lecteur qui bride (il ne bride pas : 4K autorisé).
-    @Published var liveWidth: Int = 0
-    @Published var liveHeight: Int = 0
-    @Published var liveBitrateKbps: Int = 0
     @Published var audioTracks: [TrackChoice] = []
     @Published var subtitleTracks: [TrackChoice] = []
     @Published var selectedAudioID: String = "auto"
@@ -164,10 +157,6 @@ final class PlayerModel: ObservableObject {
         self.duration = 0
         self.bufferAhead = 0
         self.resumePoint = isLive ? 0 : max(0, resumeAt)
-        // Nouveau contenu : la qualité affichée se remplit à nouveau.
-        self.liveWidth = 0
-        self.liveHeight = 0
-        self.liveBitrateKbps = 0
 
         // udp/rtsp/rtmp : AVPlayer ne sait pas les ouvrir, libVLC oui.
         let engineVLC = vlc || (candidates.first.map(StreamAddress.requiresVLC) ?? false)
@@ -393,7 +382,6 @@ final class PlayerModel: ObservableObject {
         lastEvent = "Lecture"
         if let item = target.currentItem {
             loadTracks(from: item)
-            loadLiveQuality(from: item)
             let total = item.duration.seconds
             if total.isFinite, total > 0, !isLive { duration = total }
         }
@@ -735,25 +723,6 @@ final class PlayerModel: ObservableObject {
         }
     }
 
-    /// Mesure la qualité RÉELLEMENT servie par le serveur : la résolution
-    /// que le décodeur a déclarée et le débit vidéo déclaré. C'est la
-    /// preuve que le flou vient de la source (SD/720p envoyés) et non du
-    /// lecteur, qui autorise le 4K et ne plafonne aucun débit.
-    /// Lecture synchrone sur asset.tracks : compatible toutes les tvOS,
-    /// rien d'asynchrone à attendre. libVLC n'expose pas ça, on ne fait
-    /// rien alors que les valeurs restent à 0 et l'OSD ne s'affiche pas.
-    private func loadLiveQuality(from item: AVPlayerItem) {
-        guard !useVLC else { return }
-        let asset = item.asset
-        guard let track = asset.tracks(where: { $0.mediaType == .video }).first else {
-            return
-        }
-        let size = track.naturalSize.applying(track.transform)
-        liveWidth = Int(abs(size.width).rounded())
-        liveHeight = Int(abs(size.height).rounded())
-        liveBitrateKbps = Int(track.bitRate) / 1000
-    }
-
     // MARK: Suivi du temps
 
     private func addTimeObservers() {
@@ -923,8 +892,5 @@ final class PlayerModel: ObservableObject {
         isBuffering = false
         isSwitching = false
         seekHint = nil
-        liveWidth = 0
-        liveHeight = 0
-        liveBitrateKbps = 0
     }
 }

@@ -979,21 +979,22 @@ struct PlayerView: View {
     }
 
     /// Direct uniquement : tant que l'image de la chaîne demandée n'est pas
-    /// partie, on retente toutes les secondes. Le rond n'apparaît qu'après
-    /// deux échecs et disparaît dès que ça marche.
+    /// partie, on relance — mais PATIENT : le moteur de Haizer n'a qu'UN
+    /// lecteur, chaque rouverture coupe la connexion en cours. Marteler
+    /// chaque seconde (l'ancien tempo, prévu pour le moteur à deux lecteurs)
+    /// produisait exactement « ça gèle puis ça joue » en boucle. On laisse
+    /// 6 s au flux pour démarrer avant de retenter.
+    /// 2.56 : PLUS JAMAIS DE ROND — l'utilisateur l'a demandé explicitement.
+    /// L'image précédente reste affichée pendant l'attente, sans indicateur.
     private func tenterRelance() {
         guard app.player != nil, !repriseDialog, !channels.isEmpty else { return }
         guard idx >= 0, idx < channels.count else { return }
         if engine.demarrage != demarrageVu {
             essaisSansSucces = 0
-            if montreRond { withAnimation(.easeOut(duration: 0.2)) { montreRond = false } }
             return
         }
-        guard Date().timeIntervalSince(dernierOuverture) >= 0.9 else { return }
+        guard Date().timeIntervalSince(dernierOuverture) >= 6 else { return }
         essaisSansSucces += 1
-        if essaisSansSucces >= 2, !montreRond {
-            withAnimation(.easeOut(duration: 0.25)) { montreRond = true }
-        }
         let ch = channels[idx]
         let payload = CatalogItem(id: ch.id, name: ch.title, cmd: ch.cmd)
         let forcer = essaisSansSucces % 2 == 0

@@ -233,14 +233,18 @@ final class XtreamClient {
     func linkURL(section: String, item: CatalogItem) -> URL? {
         let u = urlEncode(user)
         let p = urlEncode(pass)
+        // Qualité maximale demandée au portail : sans ces paramètres, certains
+        // serveurs Xtream servent la version sous-encodée (SD) de la chaîne
+        // ou du film, même si l'abonnement autorise le HD/4K.
+        let qualite = "?override=true&max_bitrate=0"
         if section == "tv" || section == "live" {
-            return URL(string: base + "/live/" + u + "/" + p + "/" + item.id + ".m3u8")
+            return URL(string: base + "/live/" + u + "/" + p + "/" + item.id + ".m3u8" + qualite)
         }
         let ext = item.cmd.isEmpty ? "mp4" : item.cmd
         if section == "series" {
-            return URL(string: base + "/series/" + u + "/" + p + "/" + item.id + "." + ext)
+            return URL(string: base + "/series/" + u + "/" + p + "/" + item.id + "." + ext + qualite)
         }
-        return URL(string: base + "/movie/" + u + "/" + p + "/" + item.id + "." + ext)
+        return URL(string: base + "/movie/" + u + "/" + p + "/" + item.id + "." + ext + qualite)
     }
 }
 
