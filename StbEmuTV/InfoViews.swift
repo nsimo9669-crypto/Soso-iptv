@@ -15,7 +15,7 @@ struct InfoView: View {
                 ForEach(Array(lines.enumerated()), id: \.offset) { _, l in
                     Text(l)
                         .font(.system(size: 25.5, weight: .semibold))
-                        .foregroundColor(Color(hex: 0xE6EEFF))
+                        .foregroundColor(Color(hex: 0xE0E5EC))
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 0)

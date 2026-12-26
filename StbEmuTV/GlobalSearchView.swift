@@ -48,7 +48,7 @@ struct GlobalSearchView: View {
                 .frame(width: 1150, height: 660, alignment: .topLeading)
                 Text("▲▼ résultats   ·   OK ouvrir   ·   Échap retour")
                     .font(.system(size: 19.5, weight: .semibold))
-                    .foregroundColor(Color(hex: 0xB9CDF5))
+                    .foregroundColor(Color(hex: 0xB6C1D2))
             }
             .offset(x: 225, y: 130)
         }
@@ -64,7 +64,7 @@ struct GlobalSearchView: View {
             .foregroundColor(.white)
             .padding(18)
             .frame(width: 1100)
-            .background(RoundedRectangle(cornerRadius: 12).fill(Color(hex: 0x08206E)))
+            .background(RoundedRectangle(cornerRadius: 12).fill(Color(hex: 0x1A1E26)))
             .overlay(RoundedRectangle(cornerRadius: 12).stroke(Color.white.opacity(0.6), lineWidth: 3))
             .onChange(of: query) { _, q in
                 app.rechercherTout(q)
@@ -74,18 +74,18 @@ struct GlobalSearchView: View {
     private func titreSection(_ t: String) -> some View {
         Text(t)
             .font(.system(size: 22, weight: .heavy))
-            .foregroundColor(Color(hex: 0x7CE0FF))
+            .foregroundColor(Color(hex: 0x9CC4D8))
     }
 
     private func ligne(_ it: CatalogItem, badge: String, cle: String, action: @escaping () -> Void) -> some View {
         let choisi = focusId == cle
-        let texte = choisi ? Color(hex: 0x0A2A6B) : Color.white
-        let badgeFond = choisi ? Color(hex: 0x1E63E8) : Color(hex: 0x38BDF8)
+        let texte = choisi ? Color(hex: 0x14171C) : Color.white
+        let badgeFond = choisi ? Color(hex: 0x3E76B0) : Color(hex: 0x74AFC9)
         return Button(action: action) {
             HStack(spacing: 16) {
                 Text(badge)
                     .font(.system(size: 15, weight: .heavy))
-                    .foregroundColor(choisi ? Color.white : Color(hex: 0x0A2A6B))
+                    .foregroundColor(choisi ? Color.white : Color(hex: 0x14171C))
                     .padding(.horizontal, 10)
                     .padding(.vertical, 5)
                     .frame(width: 84, alignment: .center)
@@ -98,23 +98,23 @@ struct GlobalSearchView: View {
                 if let y = it.year {
                     Text(String(y))
                         .font(.system(size: 19, weight: .semibold))
-                        .foregroundColor(choisi ? Color(hex: 0x0A2A6B).opacity(0.75) : Color.white.opacity(0.7))
+                        .foregroundColor(choisi ? Color(hex: 0x14171C).opacity(0.75) : Color.white.opacity(0.7))
                 }
                 Image(systemName: "chevron.right")
                     .font(.system(size: 20, weight: .bold))
-                    .foregroundColor(choisi ? Color(hex: 0x0A2A6B).opacity(0.7) : Color.white.opacity(0.35))
+                    .foregroundColor(choisi ? Color(hex: 0x14171C).opacity(0.7) : Color.white.opacity(0.35))
             }
             .padding(.horizontal, 18)
             .frame(width: 1100, height: 72)
             .background(
                 RoundedRectangle(cornerRadius: 9).fill(
                     LinearGradient(colors: choisi
-                                   ? [Color.white, Color(hex: 0xEEF4FF)]
-                                   : [Color(hex: 0x1E63E8), Color(hex: 0x123EA8)],
+                                   ? [Color.white, Color(hex: 0xE4E8EE)]
+                                   : [Color(hex: 0x3E76B0), Color(hex: 0x212630)],
                                    startPoint: .leading, endPoint: .trailing))
             )
             .overlay(RoundedRectangle(cornerRadius: 9)
-                .stroke(choisi ? Color(hex: 0xFFD700) : Color(hex: 0x82B9FF, alpha: 0.25),
+                .stroke(choisi ? Color(hex: 0xE0A94A) : Color(hex: 0x8FAACB, alpha: 0.25),
                         lineWidth: choisi ? 4 : 1.5))
             .scaleEffect(choisi ? 1.015 : 1.0)
         }

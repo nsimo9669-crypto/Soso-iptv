@@ -23,27 +23,27 @@ struct BackupView: View {
                         VStack(alignment: .leading, spacing: 3) {
                             Text(l.title)
                                 .font(.system(size: 26, weight: .bold))
-                                .foregroundColor(idx == sel ? Color(hex: 0x0A2A6B) : .white)
+                                .foregroundColor(idx == sel ? Color(hex: 0x14171C) : .white)
                             Text(l.sub)
                                 .font(.system(size: 16.5, weight: .semibold))
-                                .foregroundColor(idx == sel ? Color(hex: 0x0A2A6B).opacity(0.8) : Color(hex: 0xCFE2FF))
+                                .foregroundColor(idx == sel ? Color(hex: 0x14171C).opacity(0.8) : Color(hex: 0xC9D2DF))
                         }
                         Spacer(minLength: 0)
                     }
                     .padding(.horizontal, 21)
                     .frame(width: 900, height: 91)
-                    .background(RoundedRectangle(cornerRadius: 10).fill(idx == sel ? Color.white : Color(hex: 0x1A54D6, alpha: 0.45)))
-                    .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color(hex: 0x78AAFF, alpha: idx == sel ? 0 : 0.25), lineWidth: 1))
+                    .background(RoundedRectangle(cornerRadius: 10).fill(idx == sel ? Color.white : Color(hex: 0x3A6EA5, alpha: 0.45)))
+                    .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color(hex: 0x86A2C6, alpha: idx == sel ? 0 : 0.25), lineWidth: 1))
                 }
                 if !app.backupMessage.isEmpty {
                     Text(app.backupMessage)
                         .font(.system(size: 24, weight: .semibold))
-                        .foregroundColor(Color(hex: 0x9CF0B0))
+                        .foregroundColor(Color(hex: 0xA8C6AE))
                         .padding(.top, 12)
                 } else {
                     Text("\(app.sources.count) portail(s) enregistré(s) sur cet Apple TV.")
                         .font(.system(size: 22, weight: .semibold))
-                        .foregroundColor(Color(hex: 0xCFE2FF))
+                        .foregroundColor(Color(hex: 0xC9D2DF))
                         .padding(.top, 12)
                 }
                 Spacer(minLength: 0)

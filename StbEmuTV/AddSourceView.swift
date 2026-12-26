@@ -44,7 +44,7 @@ struct SourceFormView: View {
                     Button {
                         save()
                     } label: {
-                        actionLabel("ENREGISTRER", bg: .white, fg: Color(hex: 0x0A2A6B))
+                        actionLabel("ENREGISTRER", bg: .white, fg: Color(hex: 0x14171C))
                     }
                     .buttonStyle(BoutonSansEffet())
 
@@ -52,7 +52,7 @@ struct SourceFormView: View {
                         Button {
                             deleteCurrent()
                         } label: {
-                            actionLabel("SUPPRIMER", bg: Color(hex: 0xB81F1F), fg: .white)
+                            actionLabel("SUPPRIMER", bg: Color(hex: 0xA34A4A), fg: .white)
                         }
                         .buttonStyle(BoutonSansEffet())
                     }
@@ -60,7 +60,7 @@ struct SourceFormView: View {
                     Button {
                         app.back()
                     } label: {
-                        actionLabel("ANNULER", bg: Color(hex: 0x1A54D6, alpha: 0.7), fg: .white)
+                        actionLabel("ANNULER", bg: Color(hex: 0x3A6EA5, alpha: 0.7), fg: .white)
                     }
                     .buttonStyle(BoutonSansEffet())
                 }
@@ -73,17 +73,17 @@ struct SourceFormView: View {
                     if app.connected {
                         Text("Source enregistrée.")
                             .font(.system(size: 25.5, weight: .semibold))
-                            .foregroundColor(Color(hex: 0x9CF0B0))
+                            .foregroundColor(Color(hex: 0xA8C6AE))
                     } else {
                         Text("Échec : " + app.connectMessage)
                             .font(.system(size: 25.5, weight: .semibold))
-                            .foregroundColor(Color(hex: 0xFF8A7A))
+                            .foregroundColor(Color(hex: 0xD18C84))
                     }
                 }
                 if !errorMsg.isEmpty {
                     Text(errorMsg)
                         .font(.system(size: 24, weight: .semibold))
-                        .foregroundColor(Color(hex: 0xFF8A7A))
+                        .foregroundColor(Color(hex: 0xD18C84))
                 }
 
                 Spacer(minLength: 0)
@@ -120,7 +120,7 @@ struct SourceFormView: View {
         HStack(spacing: 21) {
             Text(label.uppercased())
                 .font(.system(size: 22.5, weight: .semibold))
-                .foregroundColor(Color(hex: 0xCFE0FF))
+                .foregroundColor(Color(hex: 0xC6CFDC))
                 .frame(width: 345, alignment: .leading)
             TextField("", text: text)
                 .textFieldStyle(PlainTextFieldStyle())
@@ -128,8 +128,8 @@ struct SourceFormView: View {
                 .foregroundColor(.white)
                 .padding(.horizontal, 18)
                 .frame(width: 930, height: 69)
-                .background(RoundedRectangle(cornerRadius: 7.5).fill(Color(hex: 0x051650, alpha: 0.8)))
-                .overlay(RoundedRectangle(cornerRadius: 7.5).stroke(Color(hex: 0x78AAFF, alpha: 0.45), lineWidth: 1.5))
+                .background(RoundedRectangle(cornerRadius: 7.5).fill(Color(hex: 0x14171D, alpha: 0.8)))
+                .overlay(RoundedRectangle(cornerRadius: 7.5).stroke(Color(hex: 0x86A2C6, alpha: 0.45), lineWidth: 1.5))
         }
     }
 
@@ -141,8 +141,8 @@ struct SourceFormView: View {
                 .font(.system(size: 24, weight: .semibold))
                 .foregroundColor(kind == k ? Theme.selText : .white)
                 .frame(width: 270, height: 69)
-                .background(RoundedRectangle(cornerRadius: 9).fill(kind == k ? Color.white : Color(hex: 0x1A54D6, alpha: 0.7)))
-                .overlay(RoundedRectangle(cornerRadius: 9).stroke(Color(hex: 0x78AAFF, alpha: 0.35), lineWidth: 1.5))
+                .background(RoundedRectangle(cornerRadius: 9).fill(kind == k ? Color.white : Color(hex: 0x3A6EA5, alpha: 0.7)))
+                .overlay(RoundedRectangle(cornerRadius: 9).stroke(Color(hex: 0x86A2C6, alpha: 0.35), lineWidth: 1.5))
         }
         .buttonStyle(BoutonSansEffet())
     }

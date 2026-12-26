@@ -41,7 +41,7 @@ struct SourcesOptionsView: View {
         let end = min(total, start + visibleCount)
         let slice: [Source] = start < end ? Array(all[start..<end]) : []
         return ZStack(alignment: .top) {
-            RoundedRectangle(cornerRadius: 15).fill(Color(hex: 0x08206E, alpha: 0.40))
+            RoundedRectangle(cornerRadius: 15).fill(Color(hex: 0x1A1E26, alpha: 0.40))
             VStack(spacing: 15) {
                 ForEach(Array(slice.enumerated()), id: \.element.id) { off, s in
                     let idx = start + off
@@ -63,14 +63,14 @@ struct SourcesOptionsView: View {
             .padding(15)
         }
         .frame(width: 690, height: 696, alignment: .top)
-        .overlay(RoundedRectangle(cornerRadius: 15).stroke(Color(hex: 0x5A96FF, alpha: 0.20), lineWidth: 1.5))
+        .overlay(RoundedRectangle(cornerRadius: 15).stroke(Color(hex: 0x6F93BC, alpha: 0.20), lineWidth: 1.5))
         .offset(x: 615, y: 66)
     }
 
     private var footer: some View {
         Text("\(list.count) SOURCES · OK : ouvrir le menu de la source")
             .font(.system(size: 22.5, weight: .semibold))
-            .foregroundColor(Color(hex: 0xE2ECFF))
+            .foregroundColor(Color(hex: 0xDDE3EC))
             .offset(x: 615, y: 1080 - 110)
     }
 
@@ -149,12 +149,12 @@ struct SourceMenuView: View {
                 .foregroundColor(.white)
             Text("ADRESSE : \(s?.url ?? "—")")
                 .font(.system(size: 24, weight: .semibold))
-                .foregroundColor(Color(hex: 0xD7E5FF))
+                .foregroundColor(Color(hex: 0xD5DCE7))
                 .lineLimit(1)
             if (s?.kind == .stalker), let m = s?.mac, !m.isEmpty {
                 Text("MAC : \(m)")
                     .font(.system(size: 24, weight: .semibold))
-                    .foregroundColor(Color(hex: 0xD7E5FF))
+                    .foregroundColor(Color(hex: 0xD5DCE7))
             }
             if let s = s, s.id == app.activeSourceId {
                 Text("SOURCE ACTIVE")
@@ -173,7 +173,7 @@ struct SourceMenuView: View {
         let end = min(total, start + visibleCount)
         let slice = start < end ? Array(acts[start..<end]) : []
         return ZStack(alignment: .top) {
-            RoundedRectangle(cornerRadius: 15).fill(Color(hex: 0x08206E, alpha: 0.40))
+            RoundedRectangle(cornerRadius: 15).fill(Color(hex: 0x1A1E26, alpha: 0.40))
             VStack(spacing: 15) {
                 ForEach(Array(slice.enumerated()), id: \.offset) { off, a in
                     let idx = start + off
@@ -190,14 +190,14 @@ struct SourceMenuView: View {
             .padding(15)
         }
         .frame(width: 690, height: 560, alignment: .top)
-        .overlay(RoundedRectangle(cornerRadius: 15).stroke(Color(hex: 0x5A96FF, alpha: 0.20), lineWidth: 1.5))
+        .overlay(RoundedRectangle(cornerRadius: 15).stroke(Color(hex: 0x6F93BC, alpha: 0.20), lineWidth: 1.5))
         .offset(x: 225, y: 330)
     }
 
     private var hint: some View {
         Text("OK : valider")
             .font(.system(size: 21, weight: .semibold))
-            .foregroundColor(Color(hex: 0xCFE2FF))
+            .foregroundColor(Color(hex: 0xC9D2DF))
             .offset(x: 225, y: 1080 - 110)
     }
 

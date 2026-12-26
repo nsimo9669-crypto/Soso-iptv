@@ -129,7 +129,7 @@ struct GridView: View {
         let total = app.gridTotal > 0 ? app.gridTotal : items.count
         return Text("\(items.isEmpty ? 0 : sel + 1) / \(total)")
             .font(.system(size: 22.5, weight: .semibold))
-            .foregroundColor(Color(hex: 0xDBE8FF))
+            .foregroundColor(Color(hex: 0xD8DFE9))
             .offset(x: 225, y: 1080 - 75)
     }
 
@@ -220,7 +220,7 @@ struct GridView: View {
         .frame(width: 861, height: 105)
         .background(
             RoundedRectangle(cornerRadius: 9).fill(
-                LinearGradient(colors: isSel ? [Color.white, Color(hex: 0xEEF4FF)] : [Color(hex: 0x236EF0, alpha: 0.78), Color(hex: 0x1036A0, alpha: 0.78)],
+                LinearGradient(colors: isSel ? [Color.white, Color(hex: 0xE4E8EE)] : [Color(hex: 0x4078B4, alpha: 0.78), Color(hex: 0x20252E, alpha: 0.78)],
                                startPoint: .leading, endPoint: .trailing))
         )
     }
@@ -267,7 +267,7 @@ struct GridView: View {
                         if !metaParts.isEmpty {
                             Text(metaParts.joined(separator: " · "))
                                 .font(.system(size: 22, weight: .semibold))
-                                .foregroundColor(Color(hex: 0xE6EEFF))
+                                .foregroundColor(Color(hex: 0xE0E5EC))
                         }
                         if let r = d.rating, !r.isEmpty {
                             Text("★ " + r)
@@ -293,7 +293,7 @@ struct GridView: View {
                                 Text("Reprendre à " + timeString(app.resumePosition(for: d.id)))
                                     .font(.system(size: 22, weight: .bold))
                             }
-                            .foregroundColor(Color(hex: 0xFFD700))
+                            .foregroundColor(Color(hex: 0xE0A94A))
                         }
                     }
                     .frame(width: 496, alignment: .leading)
@@ -306,7 +306,7 @@ struct GridView: View {
     }
 
     private func line(_ key: String, _ value: String) -> some View {
-        (Text(key).foregroundColor(Color(hex: 0xB9CDF5)) + Text(value).foregroundColor(.white))
+        (Text(key).foregroundColor(Color(hex: 0xB6C1D2)) + Text(value).foregroundColor(.white))
             .font(.system(size: 21, weight: .semibold))
             .fixedSize(horizontal: false, vertical: true)
     }

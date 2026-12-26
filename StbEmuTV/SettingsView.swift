@@ -67,7 +67,7 @@ struct SettingsView: View {
                 if l.header {
                     Text(l.title)
                         .font(.system(size: 18, weight: .bold))
-                        .foregroundColor(Color(hex: 0xCFE2FF).opacity(0.9))
+                        .foregroundColor(Color(hex: 0xC9D2DF).opacity(0.9))
                         .frame(maxWidth: .infinity, alignment: .trailing)
                         .padding(.top, 10)
                 } else {
@@ -85,26 +85,26 @@ struct SettingsView: View {
         HStack(spacing: 12) {
             Text(l.title)
                 .font(.system(size: 23, weight: .semibold))
-                .foregroundColor(selected ? Color(hex: 0x0A2A6B) : .white)
+                .foregroundColor(selected ? Color(hex: 0x14171C) : .white)
                 .lineLimit(1)
             Spacer(minLength: 0)
             if !l.value.isEmpty {
                 Text(l.value)
                     .font(.system(size: 23, weight: .bold))
-                    .foregroundColor(selected ? Color(hex: 0x0A2A6B) : Color(hex: 0x8FD3FF))
+                    .foregroundColor(selected ? Color(hex: 0x14171C) : Color(hex: 0x9CC0DA))
                     .lineLimit(1)
             }
         }
         .padding(.horizontal, 18)
         .frame(width: 1184, height: 58)
-        .background(RoundedRectangle(cornerRadius: 8).fill(selected ? Color.white : Color(hex: 0x1A54D6, alpha: 0.30)))
-        .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color(hex: 0x78AAFF, alpha: selected ? 0 : 0.22), lineWidth: 1))
+        .background(RoundedRectangle(cornerRadius: 8).fill(selected ? Color.white : Color(hex: 0x3A6EA5, alpha: 0.30)))
+        .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color(hex: 0x86A2C6, alpha: selected ? 0 : 0.22), lineWidth: 1))
     }
 
     private var footer: some View {
         Text("OK : changer la valeur · maintenir OK : défiler vite · Échap : retour")
             .font(.system(size: 21, weight: .semibold))
-            .foregroundColor(Color(hex: 0xCFE2FF))
+            .foregroundColor(Color(hex: 0xC9D2DF))
             .offset(x: 225, y: 1080 - 70)
     }
 

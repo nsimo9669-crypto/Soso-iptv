@@ -318,8 +318,8 @@ struct TvView: View {
         }
         .padding(.horizontal, 18)
         .frame(width: 528, height: 81)
-        .background(RoundedRectangle(cornerRadius: 7.5).fill(Color(hex: 0x071B4D, alpha: 0.55)))
-        .overlay(RoundedRectangle(cornerRadius: 7.5).stroke(Color(hex: 0x6EA0FF, alpha: 0.20), lineWidth: 1.5))
+        .background(RoundedRectangle(cornerRadius: 7.5).fill(Color(hex: 0x141821, alpha: 0.55)))
+        .overlay(RoundedRectangle(cornerRadius: 7.5).stroke(Color(hex: 0x7E9CC0, alpha: 0.20), lineWidth: 1.5))
     }
 
     private func chanRow(_ c: TVChannel, selected isSel: Bool) -> some View {
@@ -328,7 +328,7 @@ struct TvView: View {
                 Color.white
                 Text(c.logoText.isEmpty ? "TV" : c.logoText)
                     .font(.system(size: 21, weight: .bold))
-                    .foregroundColor(Color(hex: 0x0A2A6B))
+                    .foregroundColor(Color(hex: 0x14171C))
                     .lineLimit(1)
                     .minimumScaleFactor(0.6)
                     .padding(3)
@@ -348,7 +348,7 @@ struct TvView: View {
                             .font(.system(size: 18, weight: .semibold))
                             .lineLimit(1)
                     }
-                    .foregroundColor(isSel ? Color(hex: 0xF2F7FF) : Color(hex: 0xD7E5FF))
+                    .foregroundColor(isSel ? Color(hex: 0xEDEFF3) : Color(hex: 0xD5DCE7))
                 }
             }
             Spacer(minLength: 0)
@@ -357,17 +357,17 @@ struct TvView: View {
         .frame(width: 528, height: 96)
         .background(
             RoundedRectangle(cornerRadius: 7.5).fill(
-                LinearGradient(colors: isSel ? [Color(hex: 0x6EA3FF), Color(hex: 0x2A63DC)] : [Color(hex: 0x14418C), Color(hex: 0x0C2B66)],
+                LinearGradient(colors: isSel ? [Color(hex: 0x7E9CC0), Color(hex: 0x3C6FA6)] : [Color(hex: 0x20252E), Color(hex: 0x1A1E26)],
                                startPoint: .leading, endPoint: .trailing))
         )
-        .overlay(RoundedRectangle(cornerRadius: 7.5).stroke(isSel ? Color.white : Color(hex: 0x82B9FF, alpha: 0.22), lineWidth: isSel ? 2 : 1))
+        .overlay(RoundedRectangle(cornerRadius: 7.5).stroke(isSel ? Color.white : Color(hex: 0x8FAACB, alpha: 0.22), lineWidth: isSel ? 2 : 1))
     }
 
     private var footer: some View {
         let count = mode == .channels ? channels.count : app.channelsFor(catId).count
         return Text("\(count) RECORDS.")
             .font(.system(size: 22.5, weight: .semibold))
-            .foregroundColor(Color(hex: 0xE2ECFF))
+            .foregroundColor(Color(hex: 0xDDE3EC))
             .offset(x: 225, y: 1080 - 114)
     }
 
@@ -579,10 +579,10 @@ struct CatchupSheet: View {
             }
             Text("Échap pour fermer")
                 .font(.system(size: 19.5, weight: .semibold))
-                .foregroundColor(Color(hex: 0xB9CDF5))
+                .foregroundColor(Color(hex: 0xB6C1D2))
         }
         .padding(60)
-        .background(Color(hex: 0x050D2B).ignoresSafeArea())
+        .background(Color(hex: 0x12151A).ignoresSafeArea())
         .onExitCommand { dismiss() }
     }
 }
@@ -596,7 +596,7 @@ struct PreviewPane: View {
 
     var body: some View {
         ZStack {
-            Color(hex: 0x061A52)
+            Color(hex: 0x151920)
             if active {
                 SurfaceLecteur(engine: engine)
                 if !engine.started, let f = engine.failure {

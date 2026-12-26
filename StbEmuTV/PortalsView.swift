@@ -91,7 +91,7 @@ struct PortalsView: View {
         let end = min(total, start + visibleCount)
         let slice: [PRow] = start < end ? Array(all[start..<end]) : []
         return ZStack(alignment: .top) {
-            RoundedRectangle(cornerRadius: 15).fill(Color(hex: 0x08206E, alpha: 0.40))
+            RoundedRectangle(cornerRadius: 15).fill(Color(hex: 0x1A1E26, alpha: 0.40))
             VStack(spacing: 15) {
                 ForEach(Array(slice.enumerated()), id: \.element.id) { off, r in
                     let idx = start + off
@@ -110,14 +110,14 @@ struct PortalsView: View {
             .padding(15)
         }
         .frame(width: 1210, height: 696, alignment: .top)
-        .overlay(RoundedRectangle(cornerRadius: 15).stroke(Color(hex: 0x5A96FF, alpha: 0.20), lineWidth: 1.5))
+        .overlay(RoundedRectangle(cornerRadius: 15).stroke(Color(hex: 0x6F93BC, alpha: 0.20), lineWidth: 1.5))
         .offset(x: 225, y: 120)
     }
 
     private var footer: some View {
         Text("OK : activer le portail · maintenir OK : toutes les options · Échap : retour")
             .font(.system(size: 21, weight: .semibold))
-            .foregroundColor(Color(hex: 0xCFE2FF))
+            .foregroundColor(Color(hex: 0xC9D2DF))
             .offset(x: 225, y: 1080 - 90)
     }
 

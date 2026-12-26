@@ -95,7 +95,7 @@ struct PlayerView: View {
                             .multilineTextAlignment(.center)
                         Text("Échap pour quitter")
                             .font(.system(size: 20, weight: .semibold))
-                            .foregroundColor(Color(hex: 0xB9CDF5))
+                            .foregroundColor(Color(hex: 0xB6C1D2))
                     }
                     .padding(34)
                     .background(RoundedRectangle(cornerRadius: 14).fill(Color.black.opacity(0.72)))
@@ -203,7 +203,7 @@ struct PlayerView: View {
             if !item.resumeKey.isEmpty, repriseCible > 10 {
                 Text("Position détectée : \(timeString(repriseCible))")
                     .font(.system(size: 22, weight: .medium))
-                    .foregroundColor(Color(hex: 0xCFE2FF))
+                    .foregroundColor(Color(hex: 0xC9D2DF))
             } else {
                 Text("Lecture depuis le début.")
                     .font(.system(size: 22, weight: .medium))
@@ -235,19 +235,19 @@ struct PlayerView: View {
                 .font(.system(size: 24, weight: .bold))
                 .lineLimit(1)
         }
-        .foregroundColor(choisi ? Color(hex: 0x0A2A6B) : .white.opacity(0.85))
+        .foregroundColor(choisi ? Color(hex: 0x14171C) : .white.opacity(0.85))
         .padding(.horizontal, 30)
         .padding(.vertical, 18)
         .background(
-            RoundedRectangle(cornerRadius: 12).fill(choisi ? Color.white : Color(hex: 0x1A54D6))
+            RoundedRectangle(cornerRadius: 12).fill(choisi ? Color.white : Color(hex: 0x3A6EA5))
         )
         .overlay(
             RoundedRectangle(cornerRadius: 12)
-                .stroke(choisi ? Color(hex: 0xFFD700) : Color.white.opacity(0.25),
+                .stroke(choisi ? Color(hex: 0xE0A94A) : Color.white.opacity(0.25),
                         lineWidth: choisi ? 5 : 1.5)
         )
         .scaleEffect(choisi ? 1.06 : 1.0)
-        .shadow(color: Color(hex: 0xFFD700).opacity(choisi ? 0.45 : 0), radius: 14)
+        .shadow(color: Color(hex: 0xE0A94A).opacity(choisi ? 0.45 : 0), radius: 14)
         .animation(.easeOut(duration: 0.12), value: choisi)
     }
 
@@ -377,7 +377,7 @@ struct PlayerView: View {
                             if item.isLive {
                                 Text(numero)
                                     .font(.system(size: 32, weight: .heavy))
-                                    .foregroundColor(Color(hex: 0x38BDF8))
+                                    .foregroundColor(Color(hex: 0x74AFC9))
                                     .monospacedDigit()
                             }
                             Text(liveTitle)
@@ -398,7 +398,7 @@ struct PlayerView: View {
                                 HStack(spacing: 10) {
                                     Image(systemName: "play.fill")
                                         .font(.system(size: 19))
-                                        .foregroundColor(Color(hex: 0x67E8F9))
+                                        .foregroundColor(Color(hex: 0x93C0D2))
                                     Text(p.title)
                                         .font(.system(size: 27, weight: .semibold))
                                         .foregroundColor(.white)
@@ -475,7 +475,7 @@ struct PlayerView: View {
                             barresSignal(engine.started ? 4 : (engine.isBuffering ? 2 : 1))
                             Text("Qualité : \(qualiteLabel)")
                                 .font(.system(size: 18, weight: .semibold))
-                                .foregroundColor(Color(hex: 0x7CE0FF))
+                                .foregroundColor(Color(hex: 0x9CC4D8))
                         }
                     }
                     .frame(width: 210, alignment: .trailing)
@@ -484,7 +484,7 @@ struct PlayerView: View {
                 .padding(.vertical, 22)
                 .background(
                     RoundedRectangle(cornerRadius: 24)
-                        .fill(LinearGradient(colors: [Color.black.opacity(0.78), Color(hex: 0x0A1A3A).opacity(0.72)],
+                        .fill(LinearGradient(colors: [Color.black.opacity(0.78), Color(hex: 0x161A20).opacity(0.72)],
                                              startPoint: .topLeading, endPoint: .bottomTrailing))
                 )
                 .overlay(
@@ -506,7 +506,7 @@ struct PlayerView: View {
                 .font(.system(size: 21, weight: .heavy))
                 .kerning(0.5)
             Circle()
-                .fill(Color(hex: 0x22C55E))
+                .fill(Color(hex: 0x5F9E78))
                 .frame(width: 11, height: 11)
         }
         .foregroundColor(.white)
@@ -521,15 +521,15 @@ struct PlayerView: View {
                 .font(.system(size: 17, weight: actif ? .bold : .semibold))
             Text(valeur)
                 .font(.system(size: 16, weight: .semibold))
-                .foregroundColor(actif ? Color(hex: 0x061E54).opacity(0.85) : Color(hex: 0x9FD8FF))
+                .foregroundColor(actif ? Color(hex: 0x161A21).opacity(0.85) : Color(hex: 0x9FBEDA))
         }
-        .foregroundColor(actif ? Color(hex: 0x061E54) : .white.opacity(0.9))
+        .foregroundColor(actif ? Color(hex: 0x161A21) : .white.opacity(0.9))
         .padding(.horizontal, 18).padding(.vertical, 11)
         .background(
-            Capsule().fill(actif ? Color(hex: 0x38BDF8) : Color.black.opacity(0.62))
+            Capsule().fill(actif ? Color(hex: 0x74AFC9) : Color.black.opacity(0.62))
         )
         .overlay(
-            Capsule().stroke(actif ? Color.white : Color(hex: 0x38BDF8).opacity(0.5), lineWidth: actif ? 2 : 1)
+            Capsule().stroke(actif ? Color.white : Color(hex: 0x74AFC9).opacity(0.5), lineWidth: actif ? 2 : 1)
         )
     }
 
@@ -573,9 +573,9 @@ struct PlayerView: View {
         if let label {
             Text(label)
                 .font(.system(size: 15, weight: .heavy))
-                .foregroundColor(Color(hex: 0x38BDF8))
+                .foregroundColor(Color(hex: 0x74AFC9))
                 .padding(.horizontal, 9).padding(.vertical, 4)
-                .overlay(RoundedRectangle(cornerRadius: 5).stroke(Color(hex: 0x38BDF8), lineWidth: 1.5))
+                .overlay(RoundedRectangle(cornerRadius: 5).stroke(Color(hex: 0x74AFC9), lineWidth: 1.5))
         }
     }
 
@@ -583,7 +583,7 @@ struct PlayerView: View {
         GeometryReader { geo in
             ZStack(alignment: .leading) {
                 Capsule().fill(Color.white.opacity(0.18))
-                LinearGradient(colors: [Color(hex: 0x22D3EE), Color(hex: 0x38BDF8)],
+                LinearGradient(colors: [Color(hex: 0x6FAEC4), Color(hex: 0x74AFC9)],
                                startPoint: .leading, endPoint: .trailing)
                     .frame(width: max(8, geo.size.width * min(max(ratio, 0), 1)))
                     .clipShape(Capsule())
@@ -604,7 +604,7 @@ struct PlayerView: View {
         HStack(alignment: .bottom, spacing: 3) {
             ForEach(0..<4, id: \.self) { i in
                 RoundedRectangle(cornerRadius: 1.5)
-                    .fill(i < n ? Color(hex: 0x22C55E) : Color.white.opacity(0.25))
+                    .fill(i < n ? Color(hex: 0x5F9E78) : Color.white.opacity(0.25))
                     .frame(width: 5, height: CGFloat(6 + i * 4))
             }
         }
@@ -1157,7 +1157,7 @@ struct PlayerView: View {
         return VStack(spacing: 16) {
             Text("ÉPISODE SUIVANT")
                 .font(.system(size: 20, weight: .heavy))
-                .foregroundColor(Color(hex: 0x7CE0FF))
+                .foregroundColor(Color(hex: 0x9CC4D8))
             Text(titreSuite)
                 .font(.system(size: 30, weight: .bold))
                 .foregroundColor(.white)
@@ -1165,7 +1165,7 @@ struct PlayerView: View {
                 .multilineTextAlignment(.center)
             ZStack(alignment: .leading) {
                 Capsule().fill(Color.white.opacity(0.22)).frame(width: 520, height: 10)
-                Capsule().fill(Color(hex: 0xFFD700)).frame(width: largeurBarre, height: 10)
+                Capsule().fill(Color(hex: 0xE0A94A)).frame(width: largeurBarre, height: 10)
             }
             Text(texteDelai)
                 .font(.system(size: 22, weight: .semibold))
@@ -1198,7 +1198,7 @@ struct RondChargement: View {
                 Circle()
                     .trim(from: 0.0, to: 0.32)
                     .stroke(
-                        AngularGradient(colors: [Color(hex: 0x38BDF8), Color(hex: 0x7CE0FF), Color(hex: 0x38BDF8).opacity(0.05)],
+                        AngularGradient(colors: [Color(hex: 0x74AFC9), Color(hex: 0x9CC4D8), Color(hex: 0x74AFC9).opacity(0.05)],
                                         center: .center,
                                         startAngle: .degrees(0),
                                         endAngle: .degrees(200)),

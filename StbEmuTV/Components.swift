@@ -226,7 +226,12 @@ struct NavigationSonore: ViewModifier {
     @ViewBuilder
     private func bouton(_ z: Zone, _ geo: GeometryProxy) -> some View {
         let b = Button(action: onSelect) {
-            Color(hex: 0x02071C).opacity(0.02)
+            // 2.63 : la grille de navigation etait remplie d'un aplat sombre
+            // a 2 % d'opacite. Sur une image claire (direct, film) les 77
+            // cases se voyaient comme des carreaux fixes et transparents.
+            // Color.clear garde le focus et la zone cliquable, sans rien
+            // dessiner.
+            Color.clear
                 .frame(width: 60, height: 60)
                 .contentShape(Rectangle())
         }
@@ -329,7 +334,7 @@ struct BgView: View {
                     // éclaircissait tout l'écran et fatiguait les yeux.
                     .saturation(1.0)
             } else {
-                Color(hex: 0x071F5E)
+                Color(hex: 0x151922)
             }
         }
     }
@@ -419,24 +424,24 @@ struct RowView: View {
                 Text(value)
                     .font(.system(size: 21, weight: .semibold))
                     .lineLimit(1)
-                    .foregroundColor(selected ? Theme.selText.opacity(0.85) : Color(hex: 0xCFE2FF))
+                    .foregroundColor(selected ? Theme.selText.opacity(0.85) : Color(hex: 0xC9D2DF))
             }
             if showStar {
                 Image(systemName: isFav ? "star.fill" : "star")
                     .font(.system(size: 25.5, weight: .medium))
-                    .foregroundColor(isFav ? Theme.gold : (selected ? Color(hex: 0x9DB0CF) : Color(hex: 0xCFE2FF)))
+                    .foregroundColor(isFav ? Theme.gold : (selected ? Color(hex: 0xA6B2C4) : Color(hex: 0xC9D2DF)))
             }
         }
         .padding(.horizontal, 21)
         .frame(width: width, height: height)
         .background(
             RoundedRectangle(cornerRadius: 7.5)
-                .fill(LinearGradient(colors: selected ? [Color.white, Color(hex: 0xEEF4FF)] : [Color(hex: 0x143F86), Color(hex: 0x0F3172), Color(hex: 0x0B2554)],
+                .fill(LinearGradient(colors: selected ? [Color.white, Color(hex: 0xE4E8EE)] : [Color(hex: 0x20252E), Color(hex: 0x1C2129), Color(hex: 0x181C23)],
                                      startPoint: .leading, endPoint: .trailing))
         )
         .overlay(
             RoundedRectangle(cornerRadius: 7.5)
-                .stroke(selected ? Color.clear : Color(hex: 0x82B9FF, alpha: 0.15), lineWidth: 1.5)
+                .stroke(selected ? Color.clear : Color(hex: 0x8FAACB, alpha: 0.15), lineWidth: 1.5)
         )
     }
 }
@@ -466,12 +471,12 @@ struct ToolButton: View {
                         RoundedRectangle(cornerRadius: 10.5).fill(Color.white)
                     } else {
                         RoundedRectangle(cornerRadius: 10.5).fill(
-                            LinearGradient(colors: [Color(hex: 0x123C96, alpha: 0.78), Color(hex: 0x0A2258, alpha: 0.78)],
+                            LinearGradient(colors: [Color(hex: 0x1F242D, alpha: 0.78), Color(hex: 0x171B22, alpha: 0.78)],
                                            startPoint: .top, endPoint: .bottom))
                     }
                 }
             )
-            .overlay(RoundedRectangle(cornerRadius: 10.5).stroke(Color(hex: 0x78AAFF, alpha: 0.15), lineWidth: 1.5))
+            .overlay(RoundedRectangle(cornerRadius: 10.5).stroke(Color(hex: 0x86A2C6, alpha: 0.15), lineWidth: 1.5))
         }
         .buttonStyle(BoutonSansEffet())
     }
@@ -500,12 +505,12 @@ struct ToolTile: View {
                     RoundedRectangle(cornerRadius: 10.5).fill(Color.white)
                 } else {
                     RoundedRectangle(cornerRadius: 10.5).fill(
-                        LinearGradient(colors: [Color(hex: 0x1A54D6, alpha: 0.78), Color(hex: 0x0D2F8C, alpha: 0.78)],
+                        LinearGradient(colors: [Color(hex: 0x3A6EA5, alpha: 0.78), Color(hex: 0x1E232B, alpha: 0.78)],
                                        startPoint: .top, endPoint: .bottom))
                 }
             }
         )
-        .overlay(RoundedRectangle(cornerRadius: 10.5).stroke(Color(hex: 0x78AAFF, alpha: 0.15), lineWidth: 1.5))
+        .overlay(RoundedRectangle(cornerRadius: 10.5).stroke(Color(hex: 0x86A2C6, alpha: 0.15), lineWidth: 1.5))
     }
 }
 
@@ -551,7 +556,7 @@ struct PosterView: View {
                 GeometryReader { geo in
                     ZStack(alignment: .leading) {
                         Color.black.opacity(0.55)
-                        Color(hex: 0xFFD700)
+                        Color(hex: 0xE0A94A)
                             .frame(width: max(3, geo.size.width * CGFloat(min(max(p, 0), 1))))
                     }
                 }

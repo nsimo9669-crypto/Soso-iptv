@@ -22,7 +22,7 @@ struct RootView: View {
 
     var body: some View {
         ZStack(alignment: .topLeading) {
-            Color(hex: 0x02071C)
+            Color(hex: 0x0B0D10)
             ZStack(alignment: .topLeading) {
                 BgView()
                     .frame(width: 1920, height: 1080)

@@ -27,13 +27,13 @@ struct HomeView: View {
             if app.section == "reglages" {
                 Text("OK : changer la valeur")
                     .font(.system(size: 21, weight: .semibold))
-                    .foregroundColor(Color(hex: 0xCFE2FF))
+                    .foregroundColor(Color(hex: 0xC9D2DF))
                     .offset(x: 615, y: 1080 - 110)
             }
             if app.favFilterActive {
                 Text("FAVORITE : FILTRE ACTIF — Rouvrir le menu (Retour) puis OK sur FAVORITE pour l'enlever")
                     .font(.system(size: 21, weight: .bold))
-                    .foregroundColor(Color(hex: 0xFFD15C))
+                    .foregroundColor(Color(hex: 0xE3B45C))
                     .offset(x: 615, y: 1080 - 110)
             }
             tabBar
@@ -103,7 +103,7 @@ struct HomeView: View {
         let end = min(total, start + visibleCount)
         let slice: [HomeRow] = start < end ? Array(all[start..<end]) : []
         return ZStack(alignment: .top) {
-            RoundedRectangle(cornerRadius: 15).fill(Color(hex: 0x050D2B, alpha: 0.40))
+            RoundedRectangle(cornerRadius: 15).fill(Color(hex: 0x12151A, alpha: 0.40))
             VStack(spacing: 15) {
                 ForEach(Array(slice.enumerated()), id: \.element.id) { off, r in
                     let idx = start + off
@@ -119,7 +119,7 @@ struct HomeView: View {
             .padding(15)
         }
         .frame(width: 690, height: 696, alignment: .top)
-        .overlay(RoundedRectangle(cornerRadius: 15).stroke(Color(hex: 0x5A96FF, alpha: 0.14), lineWidth: 1.5))
+        .overlay(RoundedRectangle(cornerRadius: 15).stroke(Color(hex: 0x6F93BC, alpha: 0.14), lineWidth: 1.5))
         .offset(x: 615, y: 66)
     }
 
@@ -167,7 +167,7 @@ struct HomeView: View {
             if let ui = UIImage(named: imgName) ?? loadBundleImage(imgName, ext: "png") {
                 Image(uiImage: ui).resizable().scaledToFill().frame(width: 450, height: 177).clipped()
             } else {
-                Color(hex: 0x0F3773)
+                Color(hex: 0x1D222A)
             }
             Color.black.opacity(active ? 0.10 : 0.40)
             Text(label)
@@ -180,7 +180,7 @@ struct HomeView: View {
         .clipShape(RoundedRectangle(cornerRadius: 15))
         .overlay(
             RoundedRectangle(cornerRadius: 15)
-                .stroke(active ? Color.white : Color(hex: 0x3C82FF, alpha: 0.35),
+                .stroke(active ? Color.white : Color(hex: 0x4C86BE, alpha: 0.35),
                         lineWidth: active ? 3.5 : 1.5)
         )
     }
@@ -262,8 +262,8 @@ struct HomeView: View {
         }
         .padding(14)
         .frame(width: 480, height: 760, alignment: .top)
-        .background(RoundedRectangle(cornerRadius: 15).fill(Color(hex: 0x050D2B, alpha: 0.86)))
-        .overlay(RoundedRectangle(cornerRadius: 15).stroke(Color(hex: 0x5A96FF, alpha: 0.18), lineWidth: 1.5))
+        .background(RoundedRectangle(cornerRadius: 15).fill(Color(hex: 0x12151A, alpha: 0.86)))
+        .overlay(RoundedRectangle(cornerRadius: 15).stroke(Color(hex: 0x6F93BC, alpha: 0.18), lineWidth: 1.5))
         .offset(x: 120, y: 96)
     }
 
@@ -283,11 +283,11 @@ struct HomeView: View {
             }
             Spacer(minLength: 0)
         }
-        .foregroundColor(selected ? Color(hex: 0x0A2A6B) : .white)
+        .foregroundColor(selected ? Color(hex: 0x14171C) : .white)
         .padding(.horizontal, 16)
         .frame(width: 452, height: 82)
-        .background(RoundedRectangle(cornerRadius: 10).fill(selected ? Color.white : Color(hex: 0x123C96, alpha: 0.55)))
-        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color(hex: 0x78AAFF, alpha: selected ? 0 : 0.18), lineWidth: 1))
+        .background(RoundedRectangle(cornerRadius: 10).fill(selected ? Color.white : Color(hex: 0x1F242D, alpha: 0.55)))
+        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color(hex: 0x86A2C6, alpha: selected ? 0 : 0.18), lineWidth: 1))
     }
 
     private func runSideItem() {

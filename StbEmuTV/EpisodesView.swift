@@ -188,7 +188,7 @@ struct EpisodesView: View {
                     GeometryReader { geo in
                         ZStack(alignment: .leading) {
                             Capsule().fill(Color.white.opacity(0.22))
-                            Capsule().fill(selected ? Color(hex: 0x1E63E8) : Color(hex: 0xFFD700))
+                            Capsule().fill(selected ? Color(hex: 0x3E76B0) : Color(hex: 0xE0A94A))
                                 .frame(width: max(4, geo.size.width * CGFloat(ratio)))
                         }
                     }
@@ -237,7 +237,7 @@ struct EpisodesView: View {
             : "▲▼ Choisir   ◀ ▶ Saison   ·   OK Lire   ·   Échap Saisons"
         return Text("\(pos) / \(total) \(nom)   ·   \(aide)")
             .font(.system(size: 21, weight: .semibold))
-            .foregroundColor(Color(hex: 0xE2ECFF))
+            .foregroundColor(Color(hex: 0xDDE3EC))
             .offset(x: 225, y: 1080 - 114)
     }
 

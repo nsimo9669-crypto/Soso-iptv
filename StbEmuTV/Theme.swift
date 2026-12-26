@@ -12,10 +12,10 @@ extension Color {
 }
 
 enum Theme {
-    static let bg = Color(hex: 0x0A2F9E)
-    static let selText = Color(hex: 0x0A2A6B)
-    static let softText = Color(hex: 0xCFE0FF)
-    static let gold = Color(hex: 0xFFD24A)
+    static let bg = Color(hex: 0x14181D)
+    static let selText = Color(hex: 0x14171C)
+    static let softText = Color(hex: 0xC6CFDC)
+    static let gold = Color(hex: 0xE3B45C)
 }
 
 let hhmmFormatter: DateFormatter = {
@@ -52,15 +52,18 @@ func loadBundleImage(_ name: String, ext: String) -> UIImage? {
 }
 
 func paletteColors(_ title: String) -> [Color] {
+    // 2.63 : memes familles de teintes, mais desaturees. Les anciennes
+    // jaquettes de remplacement etaient des aplats tres vifs (magenta, violet,
+    // vert criard) qui fatiguaient l'oeil sur toute la grille.
     let palettes: [[UInt32]] = [
-        [0x0B2A6B, 0x1F6FD6, 0x63B3FF],
-        [0x4A0D2E, 0xB3265A, 0xFF7AA2],
-        [0x102A1F, 0x1F7A4D, 0x6EE7A8],
-        [0x2A1A05, 0xA8620A, 0xFFC46B],
-        [0x1B0B3A, 0x5B2FC9, 0xA98BFF],
-        [0x3A0A0A, 0xB3261E, 0xFF8A7A],
-        [0x062B33, 0x0F7A8A, 0x6FE3F0],
-        [0x2B2B2B, 0x6B6B6B, 0xD0D0D0],
+        [0x1B2028, 0x3E6E9E, 0x7FA0BE],
+        [0x2A1A22, 0x8C4A63, 0xC48A9C],
+        [0x18261F, 0x3F6E52, 0x8FB4A0],
+        [0x28201A, 0x8A6432, 0xC9A472],
+        [0x1E1B2C, 0x5B4A92, 0xA096C4],
+        [0x2A1A1A, 0x8A4A42, 0xC48C84],
+        [0x16262A, 0x3E6C76, 0x92B6BE],
+        [0x24262A, 0x5A5E66, 0xB8BCC4],
     ]
     let h = DemoData.hash(title)
     let p = palettes[Int(h % UInt32(palettes.count))]
