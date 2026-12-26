@@ -184,17 +184,11 @@ final class HaizerVLC: NSObject, ObservableObject, VLCMediaPlayerDelegate {
         // Sur le direct, 1,5 s de tampon s'ajoutaient à CHAQUE zapping : c'est
         // une des causes du « ça rame quand je change de chaîne ». 700 ms
         // suffisent sur un flux continu, et l'image arrive deux fois plus vite.
-        media.addOption(":network-caching=\(live ? Self.liveCaching : 5000)")
+        media.addOption(":network-caching=\(live ? Self.liveCaching : 1500)")
         media.addOption(":file-caching=1500")
         // 2.52 : reprise automatique de la connexion quand le direct coupe.
         media.addOption(":http-reconnect")
         media.addOption(":no-sub-autodetect-file")
-        // 2.56 — rendu/fluide : synchro verticale sur la sortie audio Apple
-        // (image plus fluide) et décodeur qui ne saute AUCUNE trame même
-        // quand le CPU est chargé. Sur un MKV, le tampon réseau passe à
-        // 5 000 ms : un gros fichier saccadait avec 1 500 ms.
-        media.addOption(":aout=apple-vsync")
-        media.addOption(":avcodec-skip-fps=0")
 
         player.stop()
         player.media = media

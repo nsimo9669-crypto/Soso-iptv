@@ -368,6 +368,11 @@ struct PlayerScreen: View {
                             .font(.system(size: 17, weight: .medium))
                             .foregroundStyle(Palette.focusCyan)
                     }
+                    if let quality = qualityLabel {
+                        Label(quality, systemImage: "antenna.radiowaves.left.and.right")
+                            .font(.system(size: 17, weight: .medium))
+                            .foregroundStyle(Palette.focusCyan)
+                    }
                 }
             }
             Spacer()
@@ -427,6 +432,11 @@ struct PlayerScreen: View {
                         Text(ahead)
                             .font(.system(size: 18))
                             .foregroundStyle(.white.opacity(0.5))
+                    }
+                    if let quality = qualityLabel {
+                        Text(quality)
+                            .font(.system(size: 18, weight: .medium))
+                            .foregroundStyle(Palette.focusCyan)
                     }
                     if model.isBuffering {
                         Text("mise en tampon")
@@ -567,6 +577,30 @@ struct PlayerScreen: View {
 
     private var bufferLabel: String? {
         model.bufferAhead > 1 ? "tampon \(Int(model.bufferAhead)) s" : nil
+    }
+
+    /// Qualité réellement servie par le serveur (« 1920×1080 · 6,5 Mbps »).
+    /// Vide quand le lecteur ne la publie pas (libVLC). C'est elle qui dit
+    /// si le flou vient de la source (SD/720p envoyés) et non du lecteur.
+    private var qualityLabel: String? {
+        guard model.liveHeight > 0 else { return nil }
+        let w = model.liveWidth, h = model.liveHeight
+        var resolution: String
+        switch h {
+        case 4096: resolution = "8K"
+        case 2160: resolution = "4K"
+        case 1080: resolution = "HD 1080p"
+        case 720: resolution = "HD 720p"
+        case 576: resolution = "SD 576p"
+        case 480: resolution = "SD 480p"
+        default: resolution = "\(w)×\(h)"
+        }
+        var text = resolution
+        if model.liveBitrateKbps > 0 {
+            let mbps = Double(model.liveBitrateKbps) / 1000.0
+            text += " · " + String(format: "%.1f Mbps", mbps).replacingOccurrences(of: ".", with: ",")
+        }
+        return text
     }
 
     private func clockText(_ date: Date) -> String {

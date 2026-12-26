@@ -93,9 +93,6 @@ final class Lecteur: NSObject, ObservableObject {
     private var secoursEpuise = false
     private var pont: Set<AnyCancellable> = []
     private var finObserver: NSObjectProtocol? = nil
-    private var pontTimer: Timer? = nil
-    /// Dernier état « started » vu sur le moteur (détection des démarrages).
-    private var dernierStartedVLC = false
 
     override init() {
         super.init()
@@ -115,15 +112,8 @@ final class Lecteur: NSObject, ObservableObject {
         // stalls). Ici, la relance est déjà assurée par la boucle de
         // PlayerView (tenterRelance, chaque seconde) et par le repli
         // automatique AVPlayer → VLC ci-dessous : rien à brancher.
-
-        // PONT D'ÉTAT FIABLE : toutes les 0,5 s, l'état réel du moteur de
-        // Haizer est recopié dans les propriétés que regardent les écrans.
-        // (Le pont Combine seul a montré ses limites : l'écran restait sur
-        // « ça charge » alors que le flux jouait — rond en boucle.)
-        pontTimer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
-            self?.synchroniserPont()
-        }
-        if let t = pontTimer { RunLoop.main.add(t, forMode: .common) }
+        // Les états du moteur de Haizer remontent à l'écran quand c'est lui
+        // qui lit.
         vlc.$started.receive(on: RunLoop.main).sink { [weak self] v in
             guard let self, !self.utiliseAV else { return }
             self.started = v
@@ -154,24 +144,6 @@ final class Lecteur: NSObject, ObservableObject {
             guard let self, !self.utiliseAV else { return }
             self.rafraichirNomsVLC()
         }.store(in: &pont)
-    }
-
-    /// Recopie l'état réel du moteur de Haizer vers l'interface. Appelée
-    /// toutes les 0,5 s : c'est le seul chemin garanti, quel que soit le
-    /// moteur branché derrière.
-    private func synchroniserPont() {
-        guard !utiliseAV else { return }
-        if started != vlc.started {
-            started = vlc.started
-            if vlc.started {
-                demarrage += 1
-                isBuffering = false
-                failure = nil
-            }
-        }
-        if isBuffering != vlc.isBuffering { isBuffering = vlc.isBuffering }
-        if failure != vlc.failure { failure = vlc.failure }
-        rafraichirNomsVLC()
     }
 
     // MARK: - Valeurs lues par les écrans
@@ -436,8 +408,6 @@ final class Lecteur: NSObject, ObservableObject {
     func stop() {
         annulerRelance()
         arreterMinuteur()
-        pontTimer?.invalidate()
-        pontTimer = nil
         utiliseAV = false
         avPlayer.pause()
         avPlayer.replaceCurrentItem(with: nil)
