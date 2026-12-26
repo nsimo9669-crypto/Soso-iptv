@@ -5,6 +5,26 @@ import AVKit
 import Combine
 import VideoToolbox
 
+// ============================================================================
+// Lecteur de StbEmuTV — INTERFACE CONSERVÉE, MOTEUR DE HAIZER À L'INTÉRIEUR
+// ============================================================================
+// L'écran de lecture, la zapette et l'aperçu de StbEmuTV parlent à cette
+// classe exactement comme avant (mêmes propriétés, mêmes méthodes). La seule
+// différence : la partie libVLC n'est plus l'ancien moteur de StbEmuTV, c'est
+// le moteur de HAIZERIPTV (HaizerVLC) copié de A à Z — celui qui donnait une
+// bonne image sur le même serveur. Le chemin AVPlayer (HLS / MP4) reste
+// l'AVPlayer d'Apple, inchangé.
+// ============================================================================
+
+/// Prépare la session audio pour tvOS : sans elle, aucun son ne sort.
+enum AudioSessionSetup {
+    static func configure() {
+        let session = AVAudioSession.sharedInstance()
+        try? session.setCategory(.playback, mode: .moviePlayback, options: [])
+        try? session.setActive(true)
+    }
+}
+
 /// Ce que l'Apple TV sait décoder (pour choisir la meilleure qualité possible
 /// et prévoir le repli automatique).
 struct CapacitesLecture {
@@ -14,8 +34,6 @@ struct CapacitesLecture {
     let resolution: String
 
     static func detecter() -> CapacitesLecture {
-        // Codec AV1 ('av01') : décodage matériel seulement sur les Apple TV
-        // récentes ; sinon AVPlayer bascule sur HEVC/H.264 ou libVLC.
         let av1 = VTIsHardwareDecodeSupported(CMVideoCodecType(0x61763031))
         let hdr = AVPlayer.eligibleForHDRPlayback
         return CapacitesLecture(hevc: true, av1: av1, hdr: hdr, resolution: "Jusqu'à 4K 60 i/s")
@@ -28,15 +46,9 @@ final class AVHostView: UIView {
     var playerLayer: AVPlayerLayer { layer as! AVPlayerLayer }
 }
 
-/// Lecteur de l'application : AVFoundation (AVPlayer) par défaut — 4K 60 i/s,
-/// HDR Dolby Vision / HDR10 / HLG quand le flux les porte (HLS), Dolby Atmos /
-/// E-AC-3, pistes audio et sous-titres — avec repli automatique sur libVLC
-/// (VLCEngine) pour les formats qu'Apple ne lit pas (MPEG-TS brut, MKV, AVI…)
-/// ou quand AVPlayer n'arrive pas à démarrer. L'interface publique est la même
-/// que celle du moteur libVLC : les écrans n'ont pas changé.
 final class Lecteur: NSObject, ObservableObject {
 
-    // Même surface publique que VLCEngine
+    // Même surface publique qu'avant (l'interface StbEmuTV ne change pas)
     @Published var started = false
     @Published var failure: String? = nil
     @Published var isBuffering = false
@@ -51,8 +63,8 @@ final class Lecteur: NSObject, ObservableObject {
     /// Liens frais pour la relance automatique (fournis par l'application).
     var resolveFresh: (() async -> ResolvedStream?)?
 
-    /// Moteur libVLC : formats exotiques + repli automatique.
-    let vlc = VLCEngine()
+    /// MOTEUR DE HAIZER (copie de A à Z) : formats exotiques + repli auto.
+    let vlc = HaizerVLC()
 
     private let avPlayer = AVPlayer()
     private var avLien = ""
@@ -98,10 +110,13 @@ final class Lecteur: NSObject, ObservableObject {
             if let f = self.resolveFresh { return await f() }
             return nil
         }
-        // Les états du moteur libVLC remontent à l'écran quand c'est lui qui lit.
+        // Les états du moteur de Haizer remontent à l'écran quand c'est lui
+        // qui lit.
         vlc.$started.receive(on: RunLoop.main).sink { [weak self] v in
             guard let self, !self.utiliseAV else { return }
             self.started = v
+            if v { self.demarrage += 1 }
+            self.majVisibilite()
         }.store(in: &pont)
         vlc.$failure.receive(on: RunLoop.main).sink { [weak self] v in
             guard let self, !self.utiliseAV else { return }
@@ -111,29 +126,21 @@ final class Lecteur: NSObject, ObservableObject {
             guard let self, !self.utiliseAV else { return }
             self.isBuffering = v
         }.store(in: &pont)
-        vlc.$audioTrackName.receive(on: RunLoop.main).sink { [weak self] v in
+        vlc.$pistesAudio.receive(on: RunLoop.main).sink { [weak self] _ in
             guard let self, !self.utiliseAV else { return }
-            self.audioTrackName = v
+            self.rafraichirNomsVLC()
         }.store(in: &pont)
-        vlc.$subtitleName.receive(on: RunLoop.main).sink { [weak self] v in
+        vlc.$pistesSousTitres.receive(on: RunLoop.main).sink { [weak self] _ in
             guard let self, !self.utiliseAV else { return }
-            self.subtitleName = v
+            self.rafraichirNomsVLC()
         }.store(in: &pont)
-        vlc.$subtitleCount.receive(on: RunLoop.main).sink { [weak self] v in
+        vlc.$audioActif.receive(on: RunLoop.main).sink { [weak self] _ in
             guard let self, !self.utiliseAV else { return }
-            self.subtitleCount = v
+            self.rafraichirNomsVLC()
         }.store(in: &pont)
-        vlc.$affiche.receive(on: RunLoop.main).sink { [weak self] _ in
+        vlc.$sousTitreActif.receive(on: RunLoop.main).sink { [weak self] _ in
             guard let self, !self.utiliseAV else { return }
-            self.majVisibilite()
-        }.store(in: &pont)
-        vlc.$fini.receive(on: RunLoop.main).sink { [weak self] v in
-            guard let self, !self.utiliseAV else { return }
-            if self.ended != v { self.ended = v }
-        }.store(in: &pont)
-        vlc.$demarrage.receive(on: RunLoop.main).sink { [weak self] v in
-            guard let self, !self.utiliseAV else { return }
-            if self.demarrage != v { self.demarrage = v }
+            self.rafraichirNomsVLC()
         }.store(in: &pont)
     }
 
@@ -152,23 +159,40 @@ final class Lecteur: NSObject, ObservableObject {
         utiliseAV ? (avPlayer.timeControlStatus == .playing) : vlc.isPlaying
     }
 
+    /// Noms des pistes lues depuis le moteur de Haizer (mêmes libellés que
+    /// l'interface StbEmuTV affichait avant).
+    private func rafraichirNomsVLC() {
+        if let t = vlc.pistesAudio.first(where: { $0.id == vlc.audioActif }), vlc.audioActif >= 0 {
+            audioTrackName = t.nom
+        } else if let t = vlc.pistesAudio.first {
+            audioTrackName = t.nom
+        } else {
+            audioTrackName = ""
+        }
+        subtitleCount = vlc.pistesSousTitres.count
+        if let t = vlc.pistesSousTitres.first(where: { $0.id == vlc.sousTitreActif }), vlc.sousTitreActif >= 0 {
+            subtitleName = t.nom
+        } else {
+            subtitleName = "AUCUN"
+        }
+    }
+
     // MARK: - Surfaces
 
-    /// Branche les vues d'affichage : deux pour libVLC (double tampon) et une
-    /// pour AVPlayerLayer.
+    /// Branche les vues d'affichage. Le moteur de Haizer dessine dans UNE
+    /// seule vue (première couche) ; la seconde reste noire, inutilisée.
     func brancher(avHost: AVHostView, vlcViews: [UIView]) {
         avVue = avHost
         avHost.playerLayer.player = avPlayer
         avHost.playerLayer.videoGravity = avSettings.aspect == "fill" ? .resizeAspectFill : .resizeAspect
         avHost.backgroundColor = .black
         bassinsVLC = vlcViews
-        vlc.attacher(vlcViews)
         majVisibilite()
     }
 
     func majVisibilite() {
         for (i, v) in bassinsVLC.enumerated() {
-            v.isHidden = utiliseAV || i != vlc.affiche
+            v.isHidden = utiliseAV || i != 0
         }
         avVue?.isHidden = !utiliseAV
     }
@@ -178,8 +202,7 @@ final class Lecteur: NSObject, ObservableObject {
     /// AVPlayer est choisi pour ce qu'Apple sait lire en haute qualité : HLS
     /// adaptatif (.m3u8 : 4K, HDR10/HLG/Dolby Vision, Atmos) et fichiers
     /// MP4/MOV/M4V. Tout le reste (MPEG-TS brut des portails, MKV, AVI…)
-    /// reste sur libVLC, qui lit tout — avec repli automatique si AVPlayer
-    /// n'arrive pas à démarrer.
+    /// part sur le moteur de Haizer.
     private func doitUtiliserAV(_ url: String) -> Bool {
         let bas = url.lowercased()
         let chemin = bas.split(separator: "?").first.map(String.init) ?? bas
@@ -236,14 +259,9 @@ final class Lecteur: NSObject, ObservableObject {
             }
         }
         avPlayer.automaticallyWaitsToMinimizeStalling = settings.buffer != "fast"
-        // Optimisation maximale du rendu graphique (Haute fidélité et netteté)
-        if let assetTrack = avPlayer.currentItem?.asset {
-            avPlayer.currentItem?.videoComposition = nil // Nettoyage
-        }
         avPlayer.allowsExternalPlayback = true
-        // Forçage de la priorité maximale sur la couche de décodage graphique
         avPlayer.audiovisualBackgroundPlaybackPolicy = .continuesIfPossible
-        
+
         avPlayer.replaceCurrentItem(with: item)
         avDebut = Date()
         avPistesChargees = false
@@ -258,7 +276,6 @@ final class Lecteur: NSObject, ObservableObject {
 
     private func demoAV() {
         started = false
-        isPlayingReset()
         isBuffering = true
         failure = nil
         avPosition = 0
@@ -267,8 +284,6 @@ final class Lecteur: NSObject, ObservableObject {
         subtitleName = "AUCUN"
         subtitleCount = 0
     }
-
-    private func isPlayingReset() {}
 
     private func basculerSurVLC(url: String, headers: [String: String], live: Bool, settings: AppSettings) {
         let venaitDeAV = utiliseAV
@@ -280,16 +295,16 @@ final class Lecteur: NSObject, ObservableObject {
             vlc.stop()
         }
         majVisibilite()
-        vlc.open(url: url, headers: headers, live: live, settings: settings)
-        // On recopie de suite l'état courant du moteur libVLC.
+        // Moteur de Haizer : ouverture identique à la sienne (startAt 0,
+        // la reprise est gérée par l'écran après la première image).
+        vlc.open(url: url, headers: headers, startAt: 0, live: live)
+        // On recopie de suite l'état courant du moteur.
         DispatchQueue.main.async { [weak self] in
             guard let self, !self.utiliseAV else { return }
             self.started = self.vlc.started
             self.failure = self.vlc.failure
             self.isBuffering = self.vlc.isBuffering
-            self.audioTrackName = self.vlc.audioTrackName
-            self.subtitleName = self.vlc.subtitleName
-            self.subtitleCount = self.vlc.subtitleCount
+            self.rafraichirNomsVLC()
         }
     }
 
@@ -338,7 +353,7 @@ final class Lecteur: NSObject, ObservableObject {
         }
 
         // Repli automatique : AVPlayer n'a pas démarré (statut en échec ou
-        // toujours rien au bout de 8 s) → libVLC prend le relais.
+        // toujours rien au bout de 8 s) → le moteur de Haizer prend le relais.
         if !started, !enRelance, !secoursEpuise {
             let echoue = avPlayer.currentItem?.status == .failed
             if echoue || Date().timeIntervalSince(avDebut) >= 8 {
@@ -434,7 +449,8 @@ final class Lecteur: NSObject, ObservableObject {
             // Format d'image appliqué en direct ; pas besoin de rouvrir le flux.
             return
         }
-        vlc.reopen(settings: settings)
+        // Le moteur de Haizer ne force plus le format sur le flux (aucune
+        // option : comme chez lui) — la rouverture n'est plus nécessaire.
     }
 
     func detachDrawable() {
@@ -443,7 +459,6 @@ final class Lecteur: NSObject, ObservableObject {
 
     func reactivateAudio() {
         AudioSessionSetup.configure()
-        vlc.reactivateAudio()
     }
 
     func cycleAudio() {
@@ -455,7 +470,13 @@ final class Lecteur: NSObject, ObservableObject {
             item.select(suivante, in: g)
             audioTrackName = suivante.displayName
         } else {
-            vlc.cycleAudio()
+            let pistes = vlc.pistesAudio.filter { $0.id >= 0 }
+            guard !pistes.isEmpty else { return }
+            let cur = vlc.audioActif
+            let i = pistes.firstIndex(where: { $0.id == cur }) ?? 0
+            let next = pistes[(i + 1) % pistes.count].id
+            vlc.choisirAudio(next)
+            rafraichirNomsVLC()
         }
     }
 
@@ -473,7 +494,17 @@ final class Lecteur: NSObject, ObservableObject {
                 subtitleName = option.displayName
             }
         } else {
-            vlc.cycleSubtitle()
+            let pistes = vlc.pistesSousTitres.filter { $0.id >= 0 }
+            if pistes.isEmpty { vlc.choisirSousTitre(-1); rafraichirNomsVLC(); return }
+            let cur = vlc.sousTitreActif
+            if cur < 0 {
+                vlc.choisirSousTitre(pistes[0].id)
+            } else if let i = pistes.firstIndex(where: { $0.id == cur }), i + 1 < pistes.count {
+                vlc.choisirSousTitre(pistes[i + 1].id)
+            } else {
+                vlc.choisirSousTitre(-1)
+            }
+            rafraichirNomsVLC()
         }
     }
 
@@ -529,8 +560,8 @@ final class Lecteur: NSObject, ObservableObject {
     }
 }
 
-/// Surface vidéo : AUPlayerLayer devant, deux surfaces libVLC derrière
-/// (double tampon pour le zapping sans coupure).
+/// Surface vidéo : AVPlayerLayer devant, la couche de dessin du moteur de
+/// Haizer derrière.
 struct SurfaceLecteur: UIViewRepresentable {
     @ObservedObject var engine: Lecteur
 
