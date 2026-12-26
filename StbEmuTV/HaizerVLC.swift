@@ -194,14 +194,11 @@ final class HaizerVLC: NSObject, ObservableObject, VLCMediaPlayerDelegate {
         // 2.52 : reprise automatique de la connexion quand le direct coupe.
         media.addOption(":http-reconnect")
         media.addOption(":no-sub-autodetect-file")
-        // 2.57 : image qui se casse en carreaux (macro-blocs) sur le direct.
-        // Decodage materiel explicite, aucune image sautee et filtre de boucle
-        // toujours applique : un decodage degrade rend l'image mosaique dans
-        // les zones qui bougent. Ces trois options avaient ete ajoutees au
-        // moteur de MySTB (2.56) mais manquaient dans la copie StbEmuTV.
-        media.addOption(":avcodec-hw=any")
-        media.addOption(":avcodec-skip-frames=0")
-        media.addOption(":avcodec-skip-loopfilter=0")
+        // 2.57b : les options avcodec ajoutees en 2.57 (hw=any, skip-frames=0,
+        // skip-loopfilter=0) sont retirees : elles n'ont rien change aux
+        // carreaux et forcaient une session de decodage plus lourde. Le flux
+        // ACTORS 4K a ete decode 45 s sans une seule erreur cote source :
+        // c'est le rendu de l'app qui fabrique les carreaux, pas le decodeur.
         // Pas de titre du flux affiche par-dessus l'image au demarrage.
         media.addOption(":no-video-title-show")
 

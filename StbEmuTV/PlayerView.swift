@@ -1009,10 +1009,10 @@ struct PlayerView: View {
         // afficher sa première image ne démarrait jamais — c'était la cause
         // principale des coupures au changement de chaîne.
         let ecoule = Date().timeIntervalSince(dernierOuverture)
-        let delai = essaisSansSucces == 0 ? 4.0 : 3.0
+        let delai = essaisSansSucces == 0 ? 3.5 : 3.0
         if ecoule < delai {
-            // Rond de chargement seulement après 2 s sans image.
-            if ecoule >= 2.0, !montreRond {
+            // Rond de chargement seulement après 1,5 s sans image.
+            if ecoule >= 1.5, !montreRond {
                 withAnimation(.easeOut(duration: 0.25)) { montreRond = true }
             }
             return
@@ -1023,7 +1023,11 @@ struct PlayerView: View {
         }
         let ch = channels[idx]
         let payload = CatalogItem(id: ch.id, name: ch.title, cmd: ch.cmd)
-        let forcer = essaisSansSucces % 2 == 0
+        // 2.57b : lien frais (force) dès la PREMIÈRE relance. Le lien joué
+        // vient souvent de la liste de chaînes gardée sur disque, dont le
+        // play_token a expiré : sans forcer tout de suite, la relance rejouait
+        // le même lien mort et le rond tournait plusieurs secondes de plus.
+        let forcer = essaisSansSucces <= 2 || essaisSansSucces % 2 == 0
         let req = UUID()
         requestId = req
         dernierOuverture = Date()
