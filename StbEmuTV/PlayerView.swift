@@ -1013,7 +1013,7 @@ struct PlayerView: View {
         // en arrière-plan (l'ancienne reste à l'écran), on ne relance rien.
         // 2.58 : plus de rond de chargement du tout : l'image de la chaîne
         // précédente reste affichée jusqu'à la permutation.
-        if ecoule < delai { return }
+        if engine.enPrechargement || ecoule < delai { return }
         essaisSansSucces += 1
         let ch = channels[idx]
         let payload = CatalogItem(id: ch.id, name: ch.title, cmd: ch.cmd)

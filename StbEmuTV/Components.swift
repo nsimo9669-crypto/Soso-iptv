@@ -226,11 +226,10 @@ struct NavigationSonore: ViewModifier {
     @ViewBuilder
     private func bouton(_ z: Zone, _ geo: GeometryProxy) -> some View {
         let b = Button(action: onSelect) {
-            // 2.63 : la grille de navigation etait remplie d'un aplat sombre
-            // a 2 % d'opacite. Sur une image claire (direct, film) les 77
-            // cases se voyaient comme des carreaux fixes et transparents.
-            // Color.clear garde le focus et la zone cliquable, sans rien
-            // dessiner.
+            // 2.63 : la grille etait remplie d'un aplat sombre a 2 % — sur une
+            // image claire (direct, film) les 77 cases se voyaient comme des
+            // carreaux fixes et transparents. Color.clear garde le focus et
+            // la zone cliquable sans rien dessiner.
             Color.clear
                 .frame(width: 60, height: 60)
                 .contentShape(Rectangle())

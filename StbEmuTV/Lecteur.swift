@@ -73,6 +73,19 @@ final class Lecteur: NSObject, ObservableObject {
     let vlc = HaizerVLC()
 
     private let avPlayer = AVPlayer()
+    /// 2.61 : second emplacement AVPlayer pour un zapping instantane. La chaine
+    /// en cours reste a l'ecran pendant que la suivante se charge dans l'autre
+    /// emplacement ; permutation des que la nouvelle a sa premiere image.
+    private let avPlayerB = AVPlayer()
+    private var avActif = 0
+    private var avPrecharge = false
+    private var avDebutPrecharge = Date()
+    private var avLienPrecharge = ""
+    private var avEnTetesPrecharge: [String: String] = [:]
+    private var avVueB: AVHostView?
+    var enPrechargement: Bool { avPrecharge }
+    private var avActuel: AVPlayer { avActif == 0 ? avPlayer : avPlayerB }
+    private var avSuivant: AVPlayer { avActif == 0 ? avPlayerB : avPlayer }
     private var avLien = ""
     private var avEnTetes: [String: String] = [:]
     private var avLive = true
@@ -100,15 +113,17 @@ final class Lecteur: NSObject, ObservableObject {
 
     override init() {
         super.init()
-        avPlayer.automaticallyWaitsToMinimizeStalling = true
-        avPlayer.preventsDisplaySleepDuringVideoPlayback = true
-        avPlayer.actionAtItemEnd = .pause
+        for p in [avPlayer, avPlayerB] {
+            p.automaticallyWaitsToMinimizeStalling = true
+            p.preventsDisplaySleepDuringVideoPlayback = true
+            p.actionAtItemEnd = .pause
+        }
         // Fin de lecture AVPlayer : l'élément courant est arrivé au bout.
         finObserver = NotificationCenter.default.addObserver(
             forName: .AVPlayerItemDidPlayToEndTime, object: nil, queue: .main) { [weak self] note in
             guard let self, self.utiliseAV,
                   let objet = note.object as? AVPlayerItem,
-                  objet === self.avPlayer.currentItem else { return }
+                  objet === self.avActuel.currentItem else { return }
             self.ended = true
         }
         // NOTE : le moteur de Haizer n'a pas de membre resolveFresh (sa
@@ -171,7 +186,7 @@ final class Lecteur: NSObject, ObservableObject {
     }
 
     var isPlaying: Bool {
-        utiliseAV ? (avPlayer.timeControlStatus == .playing) : vlc.isPlaying
+        utiliseAV ? (avActuel.timeControlStatus == .playing) : vlc.isPlaying
     }
 
     /// Noms des pistes lues depuis le moteur de Haizer (mêmes libellés que
@@ -198,62 +213,77 @@ final class Lecteur: NSObject, ObservableObject {
     /// dessine directement dans la vue de la surface (celle que SwiftUI
     /// dimensionne à l'écran) ; la couche AVPlayerLayer vient par-dessus pour
     /// les flux HLS/MP4.
-    func brancher(avHost: AVHostView, vlcVue: UIView) {
+    func brancher(avHost: AVHostView, avHostB: AVHostView, vlcVue: UIView) {
         avVue = avHost
-        avHost.playerLayer.player = avPlayer
-        avHost.playerLayer.videoGravity = avSettings.aspect == "fill" ? .resizeAspectFill : .resizeAspect
-        avHost.backgroundColor = .black
+        avVueB = avHostB
+        let aspect: AVLayerVideoGravity = avSettings.aspect == "fill" ? .resizeAspectFill : .resizeAspect
+        for (hote, lecteur) in [(avHost, avPlayer), (avHostB, avPlayerB)] {
+            hote.playerLayer.player = lecteur
+            hote.playerLayer.videoGravity = aspect
+            hote.backgroundColor = .black
+            hote.isHidden = true
+        }
         vueVLC = vlcVue
-        // CRUCIAL : sans cette ligne le moteur de Haizer joue le son mais ne
-        // dessine jamais — l'écran reste noir. On lui donne la vue de surface.
         vlc.attacher(vlcVue)
         majVisibilite()
     }
 
     func majVisibilite() {
-        avVue?.isHidden = !utiliseAV
-        if utiliseAV, let av = avVue, let parent = av.superview {
-            // AVPlayer : sa couche passe devant celle ajoutée par libVLC.
+        avVue?.isHidden = !utiliseAV || avActif != 0
+        avVueB?.isHidden = !utiliseAV || avActif != 1
+        if utiliseAV, let av = (avActif == 0 ? avVue : avVueB), let parent = av.superview {
             parent.bringSubviewToFront(av)
         }
-        // Sécurité : la surface porte toujours le dessin du moteur
-        // (utile après un retour depuis AVPlayer, la surface peut avoir été
-        // recréée par SwiftUI).
         if !utiliseAV, let v = vueVLC { vlc.attacher(v) }
+    }
+
+    /// 2.61 : permutation des emplacements (la nouvelle chaine est a l'image).
+    private func permuter() {
+        let t = avSuivant.currentTime().seconds
+        let ancien = avActuel
+        ancien.pause()
+        ancien.replaceCurrentItem(with: nil)
+        avActif = 1 - avActif
+        avLien = avLienPrecharge
+        avEnTetes = avEnTetesPrecharge
+        avPosition = t.isFinite ? t : 0
+        dernierTemps = avPosition
+        dernierProgres = Date()
+        avDebut = Date()
+        avPistesChargees = false
+        avGroupeAudio = nil
+        avGroupeSousTitres = nil
+        avOptionsAudio = []
+        avOptionsSousTitres = []
+        avSousIdx = -1
+        avPrecharge = false
+        ended = false
+        failure = nil
+        isBuffering = false
+        started = true
+        demarrage += 1
+        AudioSessionTV.configure()
+        majVisibilite()
+        // Retour a la cadence normale de 500 ms maintenant que la chaine est
+        // a l'image.
+        demarrerMinuteur()
+        chargerPistesAV()
     }
 
     // MARK: - Ouverture
 
     /// AVPlayer est choisi pour ce qu'Apple sait lire en haute qualité : HLS
-    /// adaptatif (.m3u8 : 4K, HDR10/HLG/Dolby Vision, Atmos), fichiers
-    /// MP4/MOV/M4V, et le **direct** servi en HLS (voir varianteHLS).
-    /// C'est l'équivalent tvOS d'ExoPlayer/Media3 sur Android : décodage
-    /// matériel Apple, aucune conversion logicielle.
+    /// adaptatif (.m3u8 : 4K, HDR10/HLG/Dolby Vision, Atmos) et fichiers
+    /// MP4/MOV/M4V. Tout le reste (MPEG-TS brut des portails, MKV, AVI…)
+    /// part sur le moteur de Haizer.
     private func doitUtiliserAV(_ url: String, live: Bool) -> Bool {
         let bas = url.lowercased()
         let chemin = bas.split(separator: "?").first.map(String.init) ?? bas
         let ext = (chemin as NSString).pathExtension
         if ext == "m3u8" || ext == "mp4" || ext == "mov" || ext == "m4v" { return true }
-        if live, StreamAddress.isHTTP(url), !directSansAV { return true }
+        if live, StreamAddress.isHTTP(url) { return true }
         return false
     }
-
-    /// 2.59 : le portail sert le MÊME direct en HLS en remplaçant
-    /// `extension=ts` par `extension=m3u8` (vérifié sur fresh737.me :
-    /// playlist #EXTM3U, 1920x1080 H.264 + AAC). AVPlayer ne lit pas le
-    /// MPEG-TS brut mais lit ce HLS avec le décodeur matériel d'Apple —
-    /// c'est ce qui manquait pour avoir une image propre comme sur Android.
-    /// Le lien TS d'origine reste gardé pour le repli libVLC.
-    private func varianteHLS(_ url: String, live: Bool) -> String? {
-        guard live else { return nil }
-        guard url.lowercased().contains("extension=ts") else { return nil }
-        return url.replacingOccurrences(of: "extension=ts", with: "extension=m3u8", options: .caseInsensitive)
-    }
-
-    /// 2.59 : mis à vrai si AVPlayer n'a pas réussi à lire le direct HLS.
-    /// Les zaps suivants repartent directement sur libVLC (MPEG-TS), sans
-    /// repayer l'attente du repli à chaque chaîne.
-    private var directSansAV = false
 
     func open(url: String, headers: [String: String], live: Bool, settings: AppSettings = AppSettings()) {
         annulerRelance()
@@ -266,7 +296,7 @@ final class Lecteur: NSObject, ObservableObject {
         ended = false
         dernierTemps = -1
         dernierProgres = Date()
-        if doitUtiliserAV(propre, live: live) {
+        if doitUtiliserAV(propre, live: live), !(live && directSansAV) {
             demarrerAV(url: propre, headers: headers, live: live, settings: settings)
         } else {
             basculerSurVLC(url: propre, headers: headers, live: live, settings: settings)
@@ -274,10 +304,23 @@ final class Lecteur: NSObject, ObservableObject {
     }
 
     private func demarrerAV(url: String, headers: [String: String], live: Bool, settings: AppSettings) {
-        // 2.59 : direct → on donne à AVPlayer la variante HLS du lien.
+        // 2.64 : direct Stalker (`extension=ts`) -> on demande la meme chaine
+        // en HLS, seule forme que le decodeur materiel d'Apple sait lire.
         let urlAV = varianteHLS(url, live: live) ?? url
         guard let address = URL(string: urlAV) else {
             failure = "Adresse de flux invalide."
+            return
+        }
+        // 2.61 : zapping instantane. Une chaine est deja a l'image -> la
+        // suivante se charge dans l'autre emplacement, l'ancienne continue.
+        // 2.64 : l'emplacement qui affiche la chaine en cours n'est JAMAIS
+        // touche. Si une precharge est deja en route (zap rapide : droite,
+        // droite), on remplace simplement son contenu dans l'autre
+        // emplacement. Avant, un second zap pendant une precharge tombait
+        // dans la branche « demarrage » et vidait l'emplacement actif :
+        // ecran noir et gel de la zapette.
+        if live, utiliseAV, avPrecharge || (started && avActuel.timeControlStatus == .playing) {
+            precharger(address: address, headers: headers, settings: settings, brut: url)
             return
         }
         if !utiliseAV { vlc.stop() }
@@ -287,7 +330,7 @@ final class Lecteur: NSObject, ObservableObject {
         demoAV()
         majVisibilite()
         AudioSessionTV.configure()
-        avPlayer.pause()
+        avActuel.pause()
         let asset = AVURLAsset(url: address, options: ["AVURLAssetHTTPHeaderFieldsKey": headers])
         let item = AVPlayerItem(asset: asset)
         // Tampon selon le réglage (ULTRA RAPIDE / ÉQUILIBRÉ / ANTI-FREEZE) :
@@ -296,7 +339,7 @@ final class Lecteur: NSObject, ObservableObject {
             switch settings.buffer {
             case "fast": item.preferredForwardBufferDuration = 1.5
             case "antifreeze": item.preferredForwardBufferDuration = 6
-            default: item.preferredForwardBufferDuration = 2
+            default: item.preferredForwardBufferDuration = 3
             }
         } else {
             switch settings.buffer {
@@ -305,19 +348,11 @@ final class Lecteur: NSObject, ObservableObject {
             default: item.preferredForwardBufferDuration = 5
             }
         }
-        // 2.59 : direct = départ immédiat, le tampon se remplit derrière.
-        avPlayer.automaticallyWaitsToMinimizeStalling = live ? false : (settings.buffer != "fast")
-        avPlayer.allowsExternalPlayback = true
-        avPlayer.audiovisualBackgroundPlaybackPolicy = .continuesIfPossible
-        // Qualité max : aucune limite de débit ni de résolution (le flux est
-        // servi tel quel, sans redimensionnement logiciel).
-        item.preferredMaximumResolution = CGSize(width: 3840, height: 2160)
-        item.preferredPeakBitRate = 0
+        avActuel.automaticallyWaitsToMinimizeStalling = settings.buffer != "fast"
+        avActuel.allowsExternalPlayback = true
+        avActuel.audiovisualBackgroundPlaybackPolicy = .continuesIfPossible
 
-        // 2.59 : on vide l'ancien élément avant d'en poser un nouveau (pas de
-        // fuite mémoire, zapping franc).
-        avPlayer.replaceCurrentItem(with: nil)
-        avPlayer.replaceCurrentItem(with: item)
+        avActuel.replaceCurrentItem(with: item)
         avDebut = Date()
         avPistesChargees = false
         avGroupeAudio = nil
@@ -325,9 +360,51 @@ final class Lecteur: NSObject, ObservableObject {
         avOptionsAudio = []
         avOptionsSousTitres = []
         avSousIdx = -1
-        avPlayer.play()
+        avActuel.play()
         demarrerMinuteur()
     }
+
+    /// 2.64 : charge une chaine dans l'emplacement libre pendant que
+    /// l'ancienne reste a l'image. Peut etre rappelee a tout moment (zap
+    /// rapide) : elle ecrase la precharge precedente sans toucher au direct
+    /// en cours.
+    private func precharger(address: URL, headers: [String: String], settings: AppSettings, brut: String) {
+        let p = avSuivant
+        p.pause()
+        let asset = AVURLAsset(url: address, options: ["AVURLAssetHTTPHeaderFieldsKey": headers])
+        let item = AVPlayerItem(asset: asset)
+        // 2.64 : tampon de depart plus court (1,0 s en ULTRA RAPIDE) — la
+        // premiere image arrive d'autant plus vite, le reste du flux se
+        // remplit derriere.
+        item.preferredForwardBufferDuration = settings.buffer == "fast" ? 1.0 : 1.5
+        item.preferredMaximumResolution = CGSize(width: 3840, height: 2160)
+        item.preferredPeakBitRate = 0
+        p.automaticallyWaitsToMinimizeStalling = false
+        p.replaceCurrentItem(with: item)
+        p.play()
+        avPrecharge = true
+        avDebutPrecharge = Date()
+        avLienPrecharge = brut
+        avEnTetesPrecharge = headers
+        avSettings = settings
+        // Sonde a 100 ms pendant la precharge : on veut permuter a la
+        // premiere image, pas au prochain tour de 500 ms.
+        demarrerMinuteur()
+    }
+
+    /// 2.64 : le portail sert le direct en MPEG-TS ; AVPlayer ne lit pas le
+    /// TS brut. Quand le lien porte `extension=ts` (portails Stalker), on
+    /// demande la meme chaine en HLS (verifie : playlist #EXTM3U 1920x1080
+    /// H.264 + AAC) — decodeur materiel Apple, premiere image en moins d'une
+    /// seconde, ce qui rend la precharge utile sur le direct.
+    private func varianteHLS(_ url: String, live: Bool) -> String? {
+        guard live, url.lowercased().contains("extension=ts") else { return nil }
+        return url.replacingOccurrences(of: "extension=ts", with: "extension=m3u8", options: .caseInsensitive)
+    }
+
+    /// 2.64 : mis a vrai quand le direct HLS echoue : les zaps suivants
+    /// repartent en libVLC sans repayer l'attente du repli.
+    private var directSansAV = false
 
     private func demoAV() {
         started = false
@@ -346,7 +423,7 @@ final class Lecteur: NSObject, ObservableObject {
         utiliseAV = false
         ended = false
         if venaitDeAV {
-            avPlayer.pause()
+            avActuel.pause()
             vlc.stop()
         }
         majVisibilite()
@@ -367,7 +444,10 @@ final class Lecteur: NSObject, ObservableObject {
 
     private func demarrerMinuteur() {
         arreterMinuteur()
-        let t = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
+        // 2.64 : 100 ms pendant une precharge (premiere image detectee tout
+        // de suite), 500 ms le reste du temps.
+        let pas: TimeInterval = avPrecharge ? 0.1 : 0.5
+        let t = Timer.scheduledTimer(withTimeInterval: pas, repeats: true) { [weak self] _ in
             self?.tic()
         }
         RunLoop.main.add(t, forMode: .common)
@@ -381,7 +461,27 @@ final class Lecteur: NSObject, ObservableObject {
 
     private func tic() {
         guard utiliseAV else { return }
-        let temps = avPlayer.currentTime().seconds
+        if avPrecharge {
+            let p = avSuivant
+            let t = p.currentTime().seconds
+            if p.timeControlStatus == .playing, p.currentItem?.status == .readyToPlay, t.isFinite, t > 0.01 {
+                permuter()
+            } else if p.currentItem?.status == .failed || Date().timeIntervalSince(avDebutPrecharge) >= 6 {
+                // 2.64 : la chaine ne demarre pas en AVPlayer. Avant, on
+                // relancait AVPlayer a l'identique toutes les 15 s : le nom de
+                // la nouvelle chaine s'affichait mais l'image restait celle de
+                // la precedente — le gel constate au zapping. Maintenant le
+                // moteur de Haizer (libVLC, natif MPEG-TS) prend le relais
+                // tout de suite, et les zaps suivants y vont directement.
+                p.pause()
+                p.replaceCurrentItem(with: nil)
+                avPrecharge = false
+                directSansAV = true
+                basculerSurVLC(url: avLienPrecharge, headers: avEnTetesPrecharge, live: true, settings: avSettings)
+            }
+            return
+        }
+        let temps = avActuel.currentTime().seconds
         if temps.isFinite, temps >= 0 {
             avPosition = temps
             if temps > dernierTemps + 0.05 {
@@ -389,9 +489,9 @@ final class Lecteur: NSObject, ObservableObject {
                 dernierProgres = Date()
             }
         }
-        if let d = avPlayer.currentItem?.duration.seconds, d.isFinite, d > 0 { avDuration = d }
+        if let d = avActuel.currentItem?.duration.seconds, d.isFinite, d > 0 { avDuration = d }
 
-        let statut = avPlayer.timeControlStatus
+        let statut = avActuel.timeControlStatus
         if statut == .playing {
             if !started {
                 started = true
@@ -408,11 +508,12 @@ final class Lecteur: NSObject, ObservableObject {
         }
 
         // Repli automatique : AVPlayer n'a pas démarré (statut en échec ou
-        // toujours rien au bout du délai) → libVLC prend le relais avec le
-        // lien TS d'origine (avLien). Direct : 5 s, VOD : 8 s.
+        // toujours rien) → le moteur de Haizer prend le relais. 2.64 : le
+        // délai du direct passe de 8 s à 4 s (et le TS entre par la variante
+        // HLS, donc l'échec est immédiat quand la chaîne n'a pas de HLS).
         if !started, !enRelance, !secoursEpuise {
-            let echoue = avPlayer.currentItem?.status == .failed
-            if echoue || Date().timeIntervalSince(avDebut) >= (avLive ? 5 : 8) {
+            let echoue = avActuel.currentItem?.status == .failed
+            if echoue || Date().timeIntervalSince(avDebut) >= (avLive ? 4 : 8) {
                 if avLive { directSansAV = true }
                 basculerSurVLC(url: avLien, headers: avEnTetes, live: avLive, settings: avSettings)
                 return
@@ -429,43 +530,12 @@ final class Lecteur: NSObject, ObservableObject {
 
     // MARK: - Pistes audio / sous-titres (AVPlayer)
 
-    /// 2.59 : AFR / HDR — demande à tvOS de caler la fréquence de l'écran et
-    /// la plage dynamique (SDR / HDR10 / HLG / Dolby Vision) sur le flux, via
-    /// AVDisplayManager (équivalent tvOS de Surface.setFrameRate + window
-    /// colorMode sur Android). Nécessite « Adapter la fréquence d'images » et
-    /// « Adapter la plage dynamique » activés dans Réglages Apple TV.
-    private func reglerAffichage(video: AVAssetTrack?) {
-        guard let piste = video else { return }
-        Task { [weak self] in
-            let fps = (try? await piste.load(.nominalFrameRate)) ?? 0
-            guard let descriptions = try? await piste.load(.formatDescriptions),
-                  let premier = descriptions.first else { return }
-            let format = premier as! CMFormatDescription
-            let critere = AVDisplayCriteria(refreshRate: fps, formatDescription: format)
-            await MainActor.run {
-                guard let self, self.utiliseAV else { return }
-                guard let fenetre = Self.fenetrePrincipale() else { return }
-                fenetre.avDisplayManager.preferredDisplayCriteria = critere
-            }
-        }
-    }
-
-    private static func fenetrePrincipale() -> UIWindow? {
-        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-        for s in scenes {
-            if let w = s.windows.first(where: { $0.isKeyWindow }) { return w }
-        }
-        return scenes.flatMap { $0.windows }.first
-    }
-
     private func chargerPistesAV() {
-        guard let item = avPlayer.currentItem, let asset = item.asset as? AVURLAsset else { return }
+        guard let item = avActuel.currentItem, let asset = item.asset as? AVURLAsset else { return }
         avPistesChargees = true
         Task { [weak self] in
             let gAudio = try? await asset.loadMediaSelectionGroup(for: .audible)
             let gTexte = try? await asset.loadMediaSelectionGroup(for: .legible)
-            let video = try? await asset.loadTracks(withMediaType: .video).first
-            await MainActor.run { [weak self] in self?.reglerAffichage(video: video) }
             DispatchQueue.main.async {
                 guard let self, self.utiliseAV else { return }
                 self.avGroupeAudio = gAudio
@@ -488,8 +558,11 @@ final class Lecteur: NSObject, ObservableObject {
         annulerRelance()
         arreterMinuteur()
         utiliseAV = false
-        avPlayer.pause()
-        avPlayer.replaceCurrentItem(with: nil)
+        for p in [avPlayer, avPlayerB] {
+            p.pause()
+            p.replaceCurrentItem(with: nil)
+        }
+        avPrecharge = false
         vlc.stop()
         started = false
         isBuffering = false
@@ -500,16 +573,12 @@ final class Lecteur: NSObject, ObservableObject {
         avPosition = 0
         avDuration = 0
         ended = false
-        // 2.59 : rend la main à tvOS pour la fréquence / la plage dynamique.
-        if let fenetre = Self.fenetrePrincipale() {
-            fenetre.avDisplayManager.preferredDisplayCriteria = nil
-        }
         majVisibilite()
     }
 
     func toggle() {
         if utiliseAV {
-            if avPlayer.timeControlStatus == .playing { avPlayer.pause() } else { avPlayer.play() }
+            if avActuel.timeControlStatus == .playing { avActuel.pause() } else { avActuel.play() }
         } else {
             vlc.toggle()
         }
@@ -518,7 +587,7 @@ final class Lecteur: NSObject, ObservableObject {
     func seek(to seconds: Double) {
         if utiliseAV {
             let t = max(0, seconds)
-            avPlayer.seek(to: CMTime(seconds: t, preferredTimescale: 600),
+            avActuel.seek(to: CMTime(seconds: t, preferredTimescale: 600),
                           toleranceBefore: .zero, toleranceAfter: .zero)
             avPosition = t
         } else {
@@ -555,7 +624,7 @@ final class Lecteur: NSObject, ObservableObject {
 
     func cycleAudio() {
         if utiliseAV {
-            guard let item = avPlayer.currentItem, let g = avGroupeAudio, avOptionsAudio.count > 1 else { return }
+            guard let item = avActuel.currentItem, let g = avGroupeAudio, avOptionsAudio.count > 1 else { return }
             let courante = item.currentMediaSelection.selectedMediaOption(in: g)
             let i = avOptionsAudio.firstIndex(where: { $0 == courante }) ?? 0
             let suivante = avOptionsAudio[(i + 1) % avOptionsAudio.count]
@@ -574,7 +643,7 @@ final class Lecteur: NSObject, ObservableObject {
 
     func cycleSubtitle() {
         if utiliseAV {
-            guard let item = avPlayer.currentItem, let g = avGroupeSousTitres, !avOptionsSousTitres.isEmpty else { return }
+            guard let item = avActuel.currentItem, let g = avGroupeSousTitres, !avOptionsSousTitres.isEmpty else { return }
             avSousIdx += 1
             if avSousIdx >= avOptionsSousTitres.count {
                 avSousIdx = -1
@@ -663,15 +732,23 @@ struct SurfaceLecteur: UIViewRepresentable {
         conteneur.backgroundColor = .black
         let av = AVHostView()
         av.backgroundColor = .black
+        let avB = AVHostView()
+        avB.backgroundColor = .black
         conteneur.addSubview(av)
+        conteneur.addSubview(avB)
         av.translatesAutoresizingMaskIntoConstraints = false
+        avB.translatesAutoresizingMaskIntoConstraints = false
         NSLayoutConstraint.activate([
             av.leadingAnchor.constraint(equalTo: conteneur.leadingAnchor),
             av.trailingAnchor.constraint(equalTo: conteneur.trailingAnchor),
             av.topAnchor.constraint(equalTo: conteneur.topAnchor),
-            av.bottomAnchor.constraint(equalTo: conteneur.bottomAnchor)
+            av.bottomAnchor.constraint(equalTo: conteneur.bottomAnchor),
+            avB.leadingAnchor.constraint(equalTo: conteneur.leadingAnchor),
+            avB.trailingAnchor.constraint(equalTo: conteneur.trailingAnchor),
+            avB.topAnchor.constraint(equalTo: conteneur.topAnchor),
+            avB.bottomAnchor.constraint(equalTo: conteneur.bottomAnchor)
         ])
-        engine.brancher(avHost: av, vlcVue: conteneur)
+        engine.brancher(avHost: av, avHostB: avB, vlcVue: conteneur)
         return conteneur
     }
 
