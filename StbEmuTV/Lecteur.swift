@@ -225,15 +225,35 @@ final class Lecteur: NSObject, ObservableObject {
     // MARK: - Ouverture
 
     /// AVPlayer est choisi pour ce qu'Apple sait lire en haute qualité : HLS
-    /// adaptatif (.m3u8 : 4K, HDR10/HLG/Dolby Vision, Atmos) et fichiers
-    /// MP4/MOV/M4V. Tout le reste (MPEG-TS brut des portails, MKV, AVI…)
-    /// part sur le moteur de Haizer.
-    private func doitUtiliserAV(_ url: String) -> Bool {
+    /// adaptatif (.m3u8 : 4K, HDR10/HLG/Dolby Vision, Atmos), fichiers
+    /// MP4/MOV/M4V, et le **direct** servi en HLS (voir varianteHLS).
+    /// C'est l'équivalent tvOS d'ExoPlayer/Media3 sur Android : décodage
+    /// matériel Apple, aucune conversion logicielle.
+    private func doitUtiliserAV(_ url: String, live: Bool) -> Bool {
         let bas = url.lowercased()
         let chemin = bas.split(separator: "?").first.map(String.init) ?? bas
         let ext = (chemin as NSString).pathExtension
-        return ext == "m3u8" || ext == "mp4" || ext == "mov" || ext == "m4v"
+        if ext == "m3u8" || ext == "mp4" || ext == "mov" || ext == "m4v" { return true }
+        if live, StreamAddress.isHTTP(url), !directSansAV { return true }
+        return false
     }
+
+    /// 2.59 : le portail sert le MÊME direct en HLS en remplaçant
+    /// `extension=ts` par `extension=m3u8` (vérifié sur fresh737.me :
+    /// playlist #EXTM3U, 1920x1080 H.264 + AAC). AVPlayer ne lit pas le
+    /// MPEG-TS brut mais lit ce HLS avec le décodeur matériel d'Apple —
+    /// c'est ce qui manquait pour avoir une image propre comme sur Android.
+    /// Le lien TS d'origine reste gardé pour le repli libVLC.
+    private func varianteHLS(_ url: String, live: Bool) -> String? {
+        guard live else { return nil }
+        guard url.lowercased().contains("extension=ts") else { return nil }
+        return url.replacingOccurrences(of: "extension=ts", with: "extension=m3u8", options: .caseInsensitive)
+    }
+
+    /// 2.59 : mis à vrai si AVPlayer n'a pas réussi à lire le direct HLS.
+    /// Les zaps suivants repartent directement sur libVLC (MPEG-TS), sans
+    /// repayer l'attente du repli à chaque chaîne.
+    private var directSansAV = false
 
     func open(url: String, headers: [String: String], live: Bool, settings: AppSettings = AppSettings()) {
         annulerRelance()
@@ -246,7 +266,7 @@ final class Lecteur: NSObject, ObservableObject {
         ended = false
         dernierTemps = -1
         dernierProgres = Date()
-        if doitUtiliserAV(propre) {
+        if doitUtiliserAV(propre, live: live) {
             demarrerAV(url: propre, headers: headers, live: live, settings: settings)
         } else {
             basculerSurVLC(url: propre, headers: headers, live: live, settings: settings)
@@ -254,7 +274,9 @@ final class Lecteur: NSObject, ObservableObject {
     }
 
     private func demarrerAV(url: String, headers: [String: String], live: Bool, settings: AppSettings) {
-        guard let address = URL(string: url) else {
+        // 2.59 : direct → on donne à AVPlayer la variante HLS du lien.
+        let urlAV = varianteHLS(url, live: live) ?? url
+        guard let address = URL(string: urlAV) else {
             failure = "Adresse de flux invalide."
             return
         }
@@ -274,7 +296,7 @@ final class Lecteur: NSObject, ObservableObject {
             switch settings.buffer {
             case "fast": item.preferredForwardBufferDuration = 1.5
             case "antifreeze": item.preferredForwardBufferDuration = 6
-            default: item.preferredForwardBufferDuration = 3
+            default: item.preferredForwardBufferDuration = 2
             }
         } else {
             switch settings.buffer {
@@ -283,10 +305,18 @@ final class Lecteur: NSObject, ObservableObject {
             default: item.preferredForwardBufferDuration = 5
             }
         }
-        avPlayer.automaticallyWaitsToMinimizeStalling = settings.buffer != "fast"
+        // 2.59 : direct = départ immédiat, le tampon se remplit derrière.
+        avPlayer.automaticallyWaitsToMinimizeStalling = live ? false : (settings.buffer != "fast")
         avPlayer.allowsExternalPlayback = true
         avPlayer.audiovisualBackgroundPlaybackPolicy = .continuesIfPossible
+        // Qualité max : aucune limite de débit ni de résolution (le flux est
+        // servi tel quel, sans redimensionnement logiciel).
+        item.preferredMaximumResolution = CGSize(width: 3840, height: 2160)
+        item.preferredPeakBitRate = 0
 
+        // 2.59 : on vide l'ancien élément avant d'en poser un nouveau (pas de
+        // fuite mémoire, zapping franc).
+        avPlayer.replaceCurrentItem(with: nil)
         avPlayer.replaceCurrentItem(with: item)
         avDebut = Date()
         avPistesChargees = false
@@ -378,10 +408,12 @@ final class Lecteur: NSObject, ObservableObject {
         }
 
         // Repli automatique : AVPlayer n'a pas démarré (statut en échec ou
-        // toujours rien au bout de 8 s) → le moteur de Haizer prend le relais.
+        // toujours rien au bout du délai) → libVLC prend le relais avec le
+        // lien TS d'origine (avLien). Direct : 5 s, VOD : 8 s.
         if !started, !enRelance, !secoursEpuise {
             let echoue = avPlayer.currentItem?.status == .failed
-            if echoue || Date().timeIntervalSince(avDebut) >= 8 {
+            if echoue || Date().timeIntervalSince(avDebut) >= (avLive ? 5 : 8) {
+                if avLive { directSansAV = true }
                 basculerSurVLC(url: avLien, headers: avEnTetes, live: avLive, settings: avSettings)
                 return
             }
@@ -397,12 +429,43 @@ final class Lecteur: NSObject, ObservableObject {
 
     // MARK: - Pistes audio / sous-titres (AVPlayer)
 
+    /// 2.59 : AFR / HDR — demande à tvOS de caler la fréquence de l'écran et
+    /// la plage dynamique (SDR / HDR10 / HLG / Dolby Vision) sur le flux, via
+    /// AVDisplayManager (équivalent tvOS de Surface.setFrameRate + window
+    /// colorMode sur Android). Nécessite « Adapter la fréquence d'images » et
+    /// « Adapter la plage dynamique » activés dans Réglages Apple TV.
+    private func reglerAffichage(video: AVAssetTrack?) {
+        guard let piste = video else { return }
+        Task { [weak self] in
+            let fps = (try? await piste.load(.nominalFrameRate)) ?? 0
+            guard let descriptions = try? await piste.load(.formatDescriptions),
+                  let premier = descriptions.first else { return }
+            let format = premier as! CMFormatDescription
+            let critere = AVDisplayCriteria(refreshRate: fps, formatDescription: format)
+            await MainActor.run {
+                guard let self, self.utiliseAV else { return }
+                guard let fenetre = Self.fenetrePrincipale() else { return }
+                fenetre.avDisplayManager.preferredDisplayCriteria = critere
+            }
+        }
+    }
+
+    private static func fenetrePrincipale() -> UIWindow? {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        for s in scenes {
+            if let w = s.windows.first(where: { $0.isKeyWindow }) { return w }
+        }
+        return scenes.flatMap { $0.windows }.first
+    }
+
     private func chargerPistesAV() {
         guard let item = avPlayer.currentItem, let asset = item.asset as? AVURLAsset else { return }
         avPistesChargees = true
         Task { [weak self] in
             let gAudio = try? await asset.loadMediaSelectionGroup(for: .audible)
             let gTexte = try? await asset.loadMediaSelectionGroup(for: .legible)
+            let video = try? await asset.loadTracks(withMediaType: .video).first
+            await MainActor.run { [weak self] in self?.reglerAffichage(video: video) }
             DispatchQueue.main.async {
                 guard let self, self.utiliseAV else { return }
                 self.avGroupeAudio = gAudio
@@ -437,6 +500,10 @@ final class Lecteur: NSObject, ObservableObject {
         avPosition = 0
         avDuration = 0
         ended = false
+        // 2.59 : rend la main à tvOS pour la fréquence / la plage dynamique.
+        if let fenetre = Self.fenetrePrincipale() {
+            fenetre.avDisplayManager.preferredDisplayCriteria = nil
+        }
         majVisibilite()
     }
 
