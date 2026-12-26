@@ -5,7 +5,7 @@ struct StbEmuTVApp: App {
     @StateObject private var app = AppModel()
 
     init() {
-        AudioSessionSetup.configure()
+        AudioSessionTV.configure()
     }
 
     var body: some Scene {

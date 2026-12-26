@@ -17,7 +17,9 @@ import VideoToolbox
 // ============================================================================
 
 /// Prépare la session audio pour tvOS : sans elle, aucun son ne sort.
-enum AudioSessionSetup {
+/// (nom unique : l'ancien StbEmuTV/VLCEngine.swift, s'il est encore présent
+/// dans le dépôt, déclarait aussi AudioSessionSetup — plus de conflit)
+enum AudioSessionTV {
     static func configure() {
         let session = AVAudioSession.sharedInstance()
         try? session.setCategory(.playback, mode: .moviePlayback, options: [])
@@ -239,7 +241,7 @@ final class Lecteur: NSObject, ObservableObject {
         ended = false
         demoAV()
         majVisibilite()
-        AudioSessionSetup.configure()
+        AudioSessionTV.configure()
         avPlayer.pause()
         let asset = AVURLAsset(url: address, options: ["AVURLAssetHTTPHeaderFieldsKey": headers])
         let item = AVPlayerItem(asset: asset)
@@ -345,7 +347,7 @@ final class Lecteur: NSObject, ObservableObject {
                 failure = nil
                 dernierTemps = temps.isFinite ? temps : -1
                 dernierProgres = Date()
-                AudioSessionSetup.configure()
+                AudioSessionTV.configure()
             }
             if !avPistesChargees { chargerPistesAV() }
         } else if statut != .paused {
@@ -458,7 +460,7 @@ final class Lecteur: NSObject, ObservableObject {
     }
 
     func reactivateAudio() {
-        AudioSessionSetup.configure()
+        AudioSessionTV.configure()
     }
 
     func cycleAudio() {
