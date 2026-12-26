@@ -368,6 +368,11 @@ struct PlayerScreen: View {
                             .font(.system(size: 17, weight: .medium))
                             .foregroundStyle(Palette.focusCyan)
                     }
+                    if let quality = qualityLabel {
+                        Label(quality, systemImage: "antenna.radiowaves.left.and.right")
+                            .font(.system(size: 17, weight: .medium))
+                            .foregroundStyle(Palette.focusCyan)
+                    }
                 }
             }
             Spacer()
@@ -427,6 +432,11 @@ struct PlayerScreen: View {
                         Text(ahead)
                             .font(.system(size: 18))
                             .foregroundStyle(.white.opacity(0.5))
+                    }
+                    if let quality = qualityLabel {
+                        Text(quality)
+                            .font(.system(size: 18, weight: .medium))
+                            .foregroundStyle(Palette.focusCyan)
                     }
                     if model.isBuffering {
                         Text("mise en tampon")
@@ -536,21 +546,11 @@ struct PlayerScreen: View {
             .overlay(Capsule().stroke(.white.opacity(0.2), lineWidth: 1))
     }
 
-    /// Petit repère discret pendant une bascule de chaîne : l'image de l'ancienne
-    /// chaîne reste affichée, on indique simplement que la suivante arrive.
+    /// Pendant une bascule, l'image de l'ancienne chaîne reste affichée :
+    /// plus de rond qui tourne, aucun écran noir. Le zapping se fait sentir
+    /// uniquement par l'image qui change dès que la nouvelle est prête.
     private var switchingBadge: some View {
-        HStack(spacing: 12) {
-            ProgressView()
-                .scaleEffect(0.9)
-            Text("Bascule…")
-                .font(.system(size: 20, weight: .semibold))
-        }
-        .foregroundStyle(.white)
-        .padding(.horizontal, 22).padding(.vertical, 12)
-        .background(.black.opacity(0.55), in: Capsule())
-        .overlay(Capsule().stroke(.white.opacity(0.18), lineWidth: 1))
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
-        .padding(38)
+        EmptyView()
     }
 
     private var nowTitle: String {
@@ -567,6 +567,30 @@ struct PlayerScreen: View {
 
     private var bufferLabel: String? {
         model.bufferAhead > 1 ? "tampon \(Int(model.bufferAhead)) s" : nil
+    }
+
+    /// Qualité réellement servie par le serveur (« 1920×1080 · 6,5 Mbps »).
+    /// Vide quand le lecteur ne la publie pas (libVLC). C'est elle qui dit
+    /// si le flou vient de la source (SD/720p envoyés) et non du lecteur.
+    private var qualityLabel: String? {
+        guard model.liveHeight > 0 else { return nil }
+        let w = model.liveWidth, h = model.liveHeight
+        var resolution: String
+        switch h {
+        case 4096: resolution = "8K"
+        case 2160: resolution = "4K"
+        case 1080: resolution = "HD 1080p"
+        case 720: resolution = "HD 720p"
+        case 576: resolution = "SD 576p"
+        case 480: resolution = "SD 480p"
+        default: resolution = "\(w)×\(h)"
+        }
+        var text = resolution
+        if model.liveBitrateKbps > 0 {
+            let mbps = Double(model.liveBitrateKbps) / 1000.0
+            text += " · " + String(format: "%.1f Mbps", mbps).replacingOccurrences(of: ".", with: ",")
+        }
+        return text
     }
 
     private func clockText(_ date: Date) -> String {
